@@ -1,5 +1,7 @@
 # Kandetiya Agro Master Data Tracker
 
+[Open the live Kandetiya Agro Master Data Tracker](https://masterdatatracking.vercel.app/)
+
 The tracker keeps separate UAT and Live checklists for SAP S/4HANA master data. Each entry records template sharing, file receipt, amendments, upload, revisions and confirmation.
 
 ## Deploy to Vercel
