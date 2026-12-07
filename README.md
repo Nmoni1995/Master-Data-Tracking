@@ -12,14 +12,9 @@ The tracker keeps separate UAT and Live checklists for SAP S/4HANA master data. 
 
 ## Enable private projects and one-time invite links
 
-Add these two server-side variables to the Vercel **Production** environment together, then redeploy.
+Set `TRACKER_ADMIN_EMAIL` for **Production** and redeploy. An administrator with access to the production Neon database then runs [the owner-invite SQL](scripts/create-owner-invite.sql) with that same email. Keep the resulting one-time URL private. The link expires after 24 hours. The owner opens it, enters the temporary password provided for setup, and chooses a password of at least 12 characters. Existing Vercel data is copied into the private Kandetiya Agro project, and all users sign in with their email and chosen password after activation.
 
-| Variable | Value |
-| --- | --- |
-| `TRACKER_ADMIN_EMAIL` | The first project owner's email address. |
-| `TRACKER_OWNER_CODE` | A private, randomly generated access code of at least 24 characters. |
-
-The owner signs in using **Project owner access**. The app creates the private Kandetiya Agro project and copies its existing Vercel entries when the owner first opens the project list. Owners can create one-time links for invited teammates and share them directly. Invitations expire after 24 hours and sessions last seven days. Open **Users** in each project to see account status and create invites. New users open their link, enter the temporary password provided by the owner, and choose a password of at least 12 characters. Existing users accept invites with their current password. The app administrator can issue one-time reset links. Passwords are stored only as salted hashes. No email service is required.
+Open **Users** in a project to see account status and create invitations. The app administrator can issue one-time password reset links. Passwords are stored as salted hashes. There is no external email service or separate owner password of a different kind.
 
 Create a project to manage separate UAT and Live trackers. Open a saved data object and select **Files** to upload a received master, uploaded master, client confirmation, or amended version. Uploads are limited to 4 MB each and 50 MB per project. New uploads add versions without replacing prior files.
 

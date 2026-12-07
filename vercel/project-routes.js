@@ -1,6 +1,6 @@
 import { neon } from '@neondatabase/serverless';
 import { attachmentContext, downloadFile, listFiles, uploadFile } from './project-files.js';
-import { authConfig, emailAddress, acceptInvite, createInviteLink, listUsers, privateHeaders, signInOwner, signInPassword, signOut, viewer } from './project-auth.js';
+import { authConfig, emailAddress, acceptInvite, createInviteLink, listUsers, privateHeaders, signInPassword, signOut, viewer } from './project-auth.js';
 import { createProject, initializeLegacy, listProjects, projectFor, validId } from './project-store.js';
 import { portalClient } from './project-portal.js';
 import { projectClient } from './project-client.js';
@@ -38,17 +38,16 @@ export async function projectRoutes(request) {
     if (!runtime) return unavailable();
     const { sql, config } = runtime;
     if (method === 'POST' && request.headers.get('origin') !== url.origin) return projectJson({ error: 'Request rejected.' }, 403);
-    if (method === 'POST' && ['verify', 'owner', 'login'].includes(action)) {
+    if (method === 'POST' && ['verify', 'login'].includes(action)) {
       const body = await jsonBody(request);
       if (action === 'verify') {
         const result = await acceptInvite(sql, config, body);
         return result.cookie ? projectJson({ ok: true }, 200, { 'Set-Cookie': result.cookie }) : projectJson({ error: result.error }, 401);
       }
       const email = emailAddress(body?.email);
-      const cookie = action === 'owner' ? await signInOwner(sql, config, body?.code) :
-        email && await signInPassword(sql, email, body?.password);
-      const message = action === 'owner' ? 'The owner code did not match.' : 'Email or password incorrect, or too many attempts.';
-      return cookie ? projectJson({ ok: true }, 200, { 'Set-Cookie': cookie }) : projectJson({ error: message }, 401);
+      const cookie = email && await signInPassword(sql, email, body?.password);
+      return cookie ? projectJson({ ok: true }, 200, { 'Set-Cookie': cookie }) :
+        projectJson({ error: 'Email or password incorrect, or too many attempts.' }, 401);
     }
     const email = await viewer(sql, request);
     if (!email) return noSession();

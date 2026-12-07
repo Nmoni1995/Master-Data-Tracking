@@ -1,0 +1,2 @@
+ALTER TABLE tracker_user_invites
+ADD COLUMN IF NOT EXISTS owner_invite BOOLEAN NOT NULL DEFAULT FALSE;

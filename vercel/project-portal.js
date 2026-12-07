@@ -20,9 +20,7 @@ export function portalPage(authenticated) {
       <label>Temporary or current password<input type="password" name="password" autocomplete="current-password" maxlength="256" required></label>
       <label>New password <small>Required for new accounts and resets. Use at least 12 characters.</small><input type="password" name="newPassword" autocomplete="new-password" maxlength="256"></label>
       <button>Accept invitation and sign in</button></form>
-    <details id="owner-sign-in"><summary>Project owner access</summary>
-    <form id="owner"><label>Owner access code<input type="password" name="code" maxlength="250" autocomplete="current-password" required></label><button>Sign in</button></form>
-    </details></section>`;
+    </section>`;
   return shell(body + '<p id="notice" role="status"></p><script type="module" src="/api/projects?action=portal-client"></script>');
 }
 function shell(content) {
@@ -55,7 +53,6 @@ const invite = document.querySelector('#invite-sign-in');
 const value = new URLSearchParams(location.hash.slice(1)).get('invite');
 if (invite && value) {
   invite.hidden = false;
-  document.querySelector('#owner-sign-in').hidden = true;
   document.querySelector('#login').hidden = true;
   history.replaceState(null, '', location.pathname + location.search);
 }
@@ -73,15 +70,6 @@ if (login) login.onsubmit = async event => {
   const button = login.querySelector('button');
   button.disabled = true;
   try { await call('login', Object.fromEntries(new FormData(login))); location.replace('/'); }
-  catch (error) { notice.textContent = error.message; }
-  finally { button.disabled = false; }
-};
-const owner = document.querySelector('#owner');
-if (owner) owner.onsubmit = async event => {
-  event.preventDefault();
-  const button = owner.querySelector('button');
-  button.disabled = true;
-  try { await call('owner', Object.fromEntries(new FormData(owner))); location.replace('/'); }
   catch (error) { notice.textContent = error.message; }
   finally { button.disabled = false; }
 };

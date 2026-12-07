@@ -19,9 +19,8 @@ export function emailAddress(input) {
 export function authConfig(env = process.env) {
   const admin = emailAddress(env.TRACKER_ADMIN_EMAIL);
   const origin = env.VERCEL_PROJECT_PRODUCTION_URL ? 'https://' + env.VERCEL_PROJECT_PRODUCTION_URL : '';
-  const ownerCode = env.TRACKER_OWNER_CODE;
-  if (!admin || !origin || !ownerCode || ownerCode.length < 24) return null;
-  return { admin, origin, ownerCode };
+  if (!admin || !origin) return null;
+  return { admin, origin };
 }
 function sessionToken(request) {
   const value = request.headers.get('cookie')?.split(';').map(item => item.trim())
@@ -76,10 +75,6 @@ export async function createInviteLink(sql, config, project, email, reset = fals
     ON CONFLICT (project_id, email) DO UPDATE SET digest = EXCLUDED.digest, expires_at = EXCLUDED.expires_at, reset_password = EXCLUDED.reset_password`;
   return config.origin + '/#invite=' + value;
 }
-export async function signInOwner(sql, config, code) {
-  if (typeof code !== 'string' || !compare(code, config.ownerCode)) return null;
-  return issueSession(sql, config.admin);
-}
 export async function signInPassword(sql, email, password) {
   if (!await permitAttempt(sql, 'account:' + email)) return null;
   const [user] = await sql`SELECT password_hash FROM tracker_users WHERE email = ${email}`;
@@ -93,9 +88,9 @@ export async function acceptInvite(sql, config, body) {
   if (typeof value !== 'string' || !tokenPattern.test(value)) return { error: 'This invite link is invalid, expired or already used.' };
   const key = digest(value);
   const [invite] = await sql`
-    SELECT i.email, i.reset_password, u.password_hash FROM tracker_user_invites i LEFT JOIN tracker_users u ON u.email = i.email
+    SELECT i.email, i.reset_password, i.owner_invite, u.password_hash FROM tracker_user_invites i LEFT JOIN tracker_users u ON u.email = i.email
     WHERE i.digest = ${key} AND i.expires_at > NOW()`;
-  if (!invite || invite.email === config.admin) return { error: 'This invite link is invalid, expired or already used.' };
+  if (!invite || Boolean(invite.owner_invite) !== (invite.email === config.admin)) return { error: 'This invite link is invalid, expired or already used.' };
   if (!await permitAttempt(sql, 'invite:' + key)) return { error: 'Too many attempts. Try again in 15 minutes.' };
   const existing = invite.password_hash;
   if (existing && !invite.reset_password) {
@@ -110,7 +105,7 @@ export async function acceptInvite(sql, config, body) {
   const [record] = await sql`
     WITH accepted AS (
       DELETE FROM tracker_user_invites WHERE digest = ${key} AND expires_at > NOW()
-      RETURNING project_id, email, reset_password
+      RETURNING project_id, email, reset_password, owner_invite
     ), registered AS (
       INSERT INTO tracker_users (email, password_hash)
       SELECT email, ${passwordHash} FROM accepted
@@ -119,8 +114,10 @@ export async function acceptInvite(sql, config, body) {
       RETURNING email
     ), joined AS (
       INSERT INTO tracker_project_members (project_id, email, role)
-      SELECT accepted.project_id, registered.email, 'member' FROM accepted JOIN registered USING (email)
-      ON CONFLICT DO NOTHING
+      SELECT accepted.project_id, registered.email, CASE WHEN accepted.owner_invite THEN 'owner' ELSE 'member' END
+      FROM accepted JOIN registered USING (email)
+      ON CONFLICT (project_id, email) DO UPDATE SET role = 'owner'
+        WHERE EXCLUDED.role = 'owner'
     ), revoked AS (
       DELETE FROM tracker_sessions WHERE email IN (
         SELECT registered.email FROM registered JOIN accepted USING (email) WHERE accepted.reset_password
