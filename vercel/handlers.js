@@ -48,6 +48,15 @@ function atPath(request, pathname) {
 
 export const pageHandler = {
   async fetch(request) {
+    if (!process.env.TRACKER_PASSWORD || !process.env.DATABASE_URL) {
+      return new Response(null, {
+        status: 307,
+        headers: {
+          ...noStore,
+          Location: 'https://kandetiya-agro-master-data.carvedraven64.chatgpt.site/'
+        }
+      });
+    }
     return accessError(request) ?? worker.fetch(atPath(request, '/'));
   }
 };
