@@ -14,6 +14,12 @@ The tracker keeps separate UAT and Live checklists for SAP S/4HANA master data. 
 
 The production homepage opens the Projects screen. Create a link-shared project and use **Copy project link** on its tracker to share it with teammates. Anyone who has that URL can view and edit the project and use its attachments. New shared projects appear in the browser's recent project list, and the homepage includes the original Kandetiya Agro tracker. Previously private projects and their attachments remain restricted.
 
+## Opening balances
+
+Open a project and select **Opening Balances** next to **Master Data**. The opening balance tracker has an independent UAT and Live checklist for G/L balances, customer and supplier open items, fixed assets, inventory, bank and cash balances, and reconciliation. Open a saved item’s **Files** to attach received balances, uploaded balances, client confirmations or amendments. The existing 4 MB file and 50 MB project limits apply to both trackers together.
+
+The original Kandetiya master data checklist links to project setup for Opening Balances. A project link keeps opening-balance files off the public project directory.
+
 ## Enable private projects and one-time invite links
 
 Set `TRACKER_ADMIN_EMAIL` for **Production** and redeploy. A person with access to the production Neon database runs [the owner-invite SQL](scripts/create-owner-invite.sql) with that same email. Keep the resulting one-time URL private. Existing Vercel data is copied into the private Kandetiya Agro project.

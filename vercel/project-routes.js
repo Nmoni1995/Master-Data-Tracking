@@ -4,6 +4,7 @@ import { authConfig, emailAddress, acceptInvite, createInviteLink, listUsers, pr
 import { createProject, createSharedProject, initializeLegacy, listProjects, projectFor, sharedProjectFor, validId } from './project-store.js';
 import { portalClient, sharedClient } from './project-portal.js';
 import { projectClient } from './project-client.js';
+import { trackerKind } from './tracker-kind.js';
 
 export const projectJson = (data, status = 200, headers = {}) => Response.json(data, { status, headers: { ...privateHeaders, ...headers } });
 export const projectHtml = (data, status = 200, headers = {}) => new Response(data, { status, headers: { ...privateHeaders, ...headers, 'Content-Type': 'text/html; charset=utf-8' } });
@@ -75,20 +76,22 @@ export async function projectRoutes(request) {
       const link = await createInviteLink(sql, config, project.id, invitee);
       return projectJson({ link }, 201);
     }
+    const kind = trackerKind(url);
+    if (!kind) return projectJson({ error: 'Select a supported tracker.' }, 400);
     if (action === 'files') {
       const context = attachmentContext(url);
       if (!context) return projectJson({ error: 'Select a valid data object and phase.' }, 400);
-      if (method === 'GET') return projectJson(await listFiles(sql, project.id, context));
+      if (method === 'GET') return projectJson(await listFiles(sql, project.id, context, kind));
       if (method === 'POST') {
         if (!request.headers.get('content-type')?.startsWith('multipart/form-data')) return projectJson({ error: 'Choose a file to upload.' }, 400);
         const form = await request.formData();
-        const result = await uploadFile(sql, project.id, context, form.get('file'), form.get('category'));
+        const result = await uploadFile(sql, project.id, context, form.get('file'), form.get('category'), kind);
         return projectJson(result, result.error ? 400 : 201);
       }
     }
     if (action === 'download' && method === 'GET') {
       const file = url.searchParams.get('file');
-      return validId(file) && await downloadFile(sql, project.id, file) || projectJson({ error: 'File unavailable.' }, 404);
+      return validId(file) && await downloadFile(sql, project.id, file, kind) || projectJson({ error: 'File unavailable.' }, 404);
     }
     return projectJson({ error: 'Action unavailable.' }, 404);
   } catch {

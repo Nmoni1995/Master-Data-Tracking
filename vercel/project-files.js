@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { privateHeaders } from './project-auth.js';
+import { trackerTables } from './tracker-kind.js';
 
 export const categories = ['received', 'uploaded', 'confirmation', 'amended'];
 const maxFile = 4000000;
@@ -12,14 +13,18 @@ export function attachmentContext(url) {
   const entry = url.searchParams.get('entry') ?? '';
   return (phase === 'uat' || phase === 'live') && /^[a-z0-9-]{1,70}$/.test(entry) ? { phase, entry } : null;
 }
-export function listFiles(sql, project, { phase, entry }) {
+export function listFiles(sql, project, { phase, entry }, kind) {
+  const table = sql.unsafe(trackerTables(kind).attachments);
   return sql`
     SELECT id, category, filename, size_bytes, created_at
-    FROM tracker_attachments
+    FROM ${table}
     WHERE project_id = ${project} AND phase = ${phase} AND entry_id = ${entry}
     ORDER BY created_at DESC, id LIMIT 250`;
 }
-export async function uploadFile(sql, project, { phase, entry }, file, category) {
+export async function uploadFile(sql, project, { phase, entry }, file, category, kind) {
+  const tables = trackerTables(kind);
+  const entryTable = sql.unsafe(tables.entries);
+  const fileTable = sql.unsafe(tables.attachments);
   if (!(file instanceof File) || file.size < 1 || file.size > maxFile || !categories.includes(category)) {
     return { error: 'Choose a supported file of up to 4 MB and select a file type.' };
   }
@@ -31,19 +36,20 @@ export async function uploadFile(sql, project, { phase, entry }, file, category)
     WITH reserve AS (
       UPDATE tracker_projects SET storage_bytes = storage_bytes + ${file.size}
       WHERE id = ${project} AND storage_bytes + ${file.size} <= ${maxProjectBytes}
-        AND EXISTS (SELECT 1 FROM tracker_project_entries WHERE project_id = ${project} AND phase = ${phase} AND id = ${entry})
-        AND (SELECT count(*) FROM tracker_attachments WHERE project_id = ${project} AND phase = ${phase} AND entry_id = ${entry}) < 250
+        AND EXISTS (SELECT 1 FROM ${entryTable} WHERE project_id = ${project} AND phase = ${phase} AND id = ${entry})
+        AND (SELECT count(*) FROM ${fileTable} WHERE project_id = ${project} AND phase = ${phase} AND entry_id = ${entry}) < 250
       RETURNING id
     )
-    INSERT INTO tracker_attachments (id, project_id, phase, entry_id, category, filename, size_bytes, content)
+    INSERT INTO ${fileTable} (id, project_id, phase, entry_id, category, filename, size_bytes, content)
     SELECT ${id}, id, ${phase}, ${entry}, ${category}, ${filename}, ${file.size}, decode(${bytes}, 'base64') FROM reserve
     RETURNING id, category, filename, size_bytes, created_at`;
   return stored ?? { error: 'Save the data object first and check the project storage limit (50 MB).' };
 }
-export async function downloadFile(sql, project, fileId) {
+export async function downloadFile(sql, project, fileId, kind) {
+  const table = sql.unsafe(trackerTables(kind).attachments);
   const [file] = await sql`
     SELECT filename, encode(content, 'base64') AS payload
-    FROM tracker_attachments WHERE project_id = ${project} AND id = ${fileId}`;
+    FROM ${table} WHERE project_id = ${project} AND id = ${fileId}`;
   if (!file) return null;
   const name = encodeURIComponent(file.filename).replace(/[!'()*]/g, character => '%' + character.charCodeAt(0).toString(16));
   return new Response(Buffer.from(file.payload, 'base64'), {

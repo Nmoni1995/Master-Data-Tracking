@@ -1,7 +1,15 @@
 export const projectClient = String.raw`
-const project = new URLSearchParams(location.search).get('project');
-const base = '/api/projects?project=' + encodeURIComponent(project);
-const labels = {received:'Received master',uploaded:'Uploaded master',confirmation:'Client confirmation',amended:'Amended version'};
+const params = new URLSearchParams(location.search);
+const project = params.get('project');
+const opening = params.get('tracker') === 'opening';
+const selectedTracker = opening ? '&tracker=opening' : '';
+const base = '/api/projects?project=' + encodeURIComponent(project) + selectedTracker;
+const labels = {
+  received: opening ? 'Received opening balances' : 'Received master',
+  uploaded: opening ? 'Uploaded opening balances' : 'Uploaded master',
+  confirmation: 'Client confirmation',
+  amended: 'Amended version'
+};
 const make = (tag, text) => {
   const element = document.createElement(tag);
   if (text !== undefined) element.textContent = text;
@@ -88,7 +96,7 @@ async function showInvites() {
     copy.type = 'button';
     copy.onclick = async () => {
       try {
-        await navigator.clipboard.writeText(location.origin + '/?project=' + encodeURIComponent(project));
+        await navigator.clipboard.writeText(location.origin + '/?project=' + encodeURIComponent(project) + selectedTracker);
         copy.textContent = 'Link copied';
       } catch {
         copy.textContent = 'Copy link from the address bar';

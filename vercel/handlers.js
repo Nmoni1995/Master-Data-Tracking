@@ -4,15 +4,17 @@ import { authConfig, viewer } from './project-auth.js';
 import { projectHtml, projectJson } from './project-routes.js';
 import { portalPage, sharedPortalPage } from './project-portal.js';
 import { projectFor, sharedProjectFor } from './project-store.js';
+import { trackerKind, trackerTables } from './tracker-kind.js';
 
 const noStore = { 'Cache-Control': 'private, no-store' };
 const serviceUnavailable = error => Response.json({ error }, { status: 503, headers: noStore });
 
-function trackerDatabase(sql, projectId) {
+function trackerDatabase(sql, projectId, kind = 'master') {
+  const { entries } = trackerTables(kind);
   const projectStatements = {
-    SELECT: 'SELECT id, data, revision, updated_at FROM tracker_project_entries WHERE project_id = ? AND phase = ?',
-    INSERT: 'INSERT INTO tracker_project_entries (project_id,phase,id,data,revision,updated_at) VALUES (?,?,?,?,1,?) ON CONFLICT DO NOTHING',
-    UPDATE: 'UPDATE tracker_project_entries SET data = ?, revision = revision + 1, updated_at = ? WHERE phase = ? AND id = ? AND revision = ? AND project_id = ?'
+    SELECT: `SELECT id, data, revision, updated_at FROM ${entries} WHERE project_id = ? AND phase = ?`,
+    INSERT: `INSERT INTO ${entries} (project_id,phase,id,data,revision,updated_at) VALUES (?,?,?,?,1,?) ON CONFLICT DO NOTHING`,
+    UPDATE: `UPDATE ${entries} SET data = ?, revision = revision + 1, updated_at = ? WHERE phase = ? AND id = ? AND revision = ? AND project_id = ?`
   };
   // The shared Worker uses SQLite placeholders. PostgreSQL uses numbered placeholders.
   return {
@@ -62,18 +64,20 @@ export const pageHandler = {
       const url = new URL(request.url);
       const sql = neon(process.env.DATABASE_URL);
       const id = url.searchParams.get('project');
+      const kind = trackerKind(url);
       if (url.searchParams.get('legacy') === '1' && !id) {
         return worker.fetch(atPath(request, '/'), { TRACKER_LEGACY: true });
       }
       if (!id && !url.searchParams.has('private')) return projectHtml(sharedPortalPage());
       const shared = await sharedProjectFor(sql, id);
-      if (shared) return worker.fetch(atPath(request, '/'), { TRACKER_PROJECT: shared });
+      if (!kind) return projectHtml('<h1>Tracker unavailable</h1><a href="/">All projects</a>', 404);
+      if (shared) return worker.fetch(atPath(request, '/'), { TRACKER_PROJECT: shared, TRACKER_KIND: kind });
       const config = authConfig();
       const email = config ? await viewer(sql, request) : '';
       if (!id) return projectHtml(portalPage(Boolean(email)));
       const project = email && await projectFor(sql, id, email, email === config.admin);
       if (!project) return projectHtml('<h1>Project unavailable</h1><a href="/">All projects</a>', 404);
-      return worker.fetch(atPath(request, '/'), { TRACKER_PROJECT: project });
+      return worker.fetch(atPath(request, '/'), { TRACKER_PROJECT: project, TRACKER_KIND: kind });
     } catch {
       return projectHtml('<h1>Master Data Tracker</h1><p>Projects are temporarily unavailable.</p>', 503);
     }
@@ -87,7 +91,9 @@ export const trackerHandler = {
       const sql = neon(process.env.DATABASE_URL);
       const url = new URL(request.url);
       const id = url.searchParams.get('project');
-      if (!id && url.searchParams.get('legacy') === '1') {
+      const kind = trackerKind(url);
+      if (!kind) return projectJson({ error: 'Select a supported tracker.' }, 400);
+      if (!id && url.searchParams.get('legacy') === '1' && kind === 'master') {
         return worker.fetch(atPath(request, '/api/tracker'), { DB: trackerDatabase(sql) });
       }
       const shared = await sharedProjectFor(sql, id);
@@ -95,7 +101,7 @@ export const trackerHandler = {
       const email = !shared && config ? await viewer(sql, request) : '';
       const project = shared || (email && await projectFor(sql, id, email, email === config.admin));
       if (!project) return projectJson({ error: 'Project unavailable.' }, 404);
-      return worker.fetch(atPath(request, '/api/tracker'), { DB: trackerDatabase(sql, project.id), TRACKER_PROJECT: project });
+      return worker.fetch(atPath(request, '/api/tracker'), { DB: trackerDatabase(sql, project.id, kind), TRACKER_PROJECT: project, TRACKER_KIND: kind });
     } catch {
       return serviceUnavailable('Check the Vercel DATABASE_URL configuration.');
     }

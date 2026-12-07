@@ -79,7 +79,7 @@ loadProjects().catch(error => { notice.textContent = error.message; });
 
 export function sharedPortalPage() {
   const body = `
-    <section><h1>Projects</h1><p>Open or create a project to manage UAT and Live master data.</p>
+    <section><h1>Projects</h1><p>Open or create a project to manage master data and opening balances in UAT and Live.</p>
     <h2>Recent projects</h2><ul id="recent-projects"><li><a href="/?legacy=1">Kandetiya Agro</a></li></ul></section>
     <section><h2>Create a project</h2><form id="create-shared"><label>Project name<input name="name" maxlength="120" required></label>
     <label>Organizations <small>Enter one plant, company code or organization per line.</small><textarea name="scopes" rows="3" maxlength="1600"></textarea></label>
@@ -109,6 +109,11 @@ for (const item of recent().slice(0,20)) {
   list.append(row);
 }
 const create = document.querySelector('#create-shared');
+const opening = new URLSearchParams(location.search).get('new') === 'opening';
+if (opening) {
+  create.elements.name.value = 'Kandetiya Agro';
+  create.elements.scopes.value = '1000 · Company Code\n1110 · Pannala\n1120 · Marawila\n1200 · Head office';
+}
 create.onsubmit = async event => {
   event.preventDefault();
   const button = create.querySelector('button');
@@ -119,7 +124,7 @@ create.onsubmit = async event => {
     });
     const project = await response.json();
     if (!response.ok) throw new Error(project.error);
-    location.assign('/?project=' + encodeURIComponent(project.id));
+    location.assign('/?project=' + encodeURIComponent(project.id) + (opening ? '&tracker=opening' : ''));
   } catch (error) { notice.textContent = error.message; }
   finally { button.disabled = false; }
 };

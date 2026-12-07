@@ -30,6 +30,16 @@ const checklist = [
   ['storage-bin', 'Storage bins', 7, 0],
 ].map(([id, name, module, scope]) => ({ id, name, module: modules[module], scope: scopes[scope] }));
 
+const openingChecklist = [
+  ['ob-general-ledger', 'General ledger opening balances', 1],
+  ['ob-receivables', 'Customer open items', 1],
+  ['ob-payables', 'Supplier open items', 1],
+  ['ob-fixed-assets', 'Fixed asset opening values', 1],
+  ['ob-inventory', 'Inventory quantities and values', 2],
+  ['ob-bank-cash', 'Bank and cash opening balances', 1],
+  ['ob-reconciliation', 'Opening balance reconciliation', 1]
+];
+
 const milestoneLabels = {
   templateShared: 'Initial template shared',
   expectedReceipt: 'Master file expected',
@@ -54,7 +64,10 @@ async function tracker(request, env, url) {
   if (request.method === 'GET') {
     const { results } = await env.DB.prepare('SELECT id, data, revision, updated_at FROM tracker_entries WHERE phase = ?').bind(phase).all();
     const saved = new Map(results.map(row => [row.id, { ...blank, ...JSON.parse(row.data), id: row.id, revision: row.revision, updated: row.updated_at }]));
-    const defaults = (project && !project.seeded ? [] : checklist).map(item => {
+    const starter = env.TRACKER_KIND === 'opening'
+      ? openingChecklist.map(([id, name, module]) => ({ id, name, module: modules[module], scope: allowedScopes[0] }))
+      : project && !project.seeded ? [] : checklist;
+    const defaults = starter.map(item => {
       const entry = saved.get(item.id);
       saved.delete(item.id);
       return entry ?? { ...blank, ...item };
@@ -121,7 +134,7 @@ export default {
       }
     }
     if (url.pathname !== '/') return new Response('Page unavailable', { status: 404 });
-    return new Response(renderPage(env.TRACKER_PROJECT, env.TRACKER_LEGACY), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' } });
+    return new Response(renderPage(env.TRACKER_PROJECT, env.TRACKER_LEGACY, env.TRACKER_KIND), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' } });
   }
 };
 
@@ -129,18 +142,29 @@ const escapeHTML = value => value.replace(/[&<>"']/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 })[character]);
 
-function renderPage(project, legacy) {
+function renderPage(project, legacy, kind = 'master') {
+  const opening = kind === 'opening';
+  const title = opening ? 'Opening Balances Tracker' : 'Master Data Tracker';
+  const projectUrl = project ? '/?project=' + encodeURIComponent(project.id) : '';
+  const active = value => value === kind ? ' aria-current="page"' : '';
+  const trackerNav = project ? '<nav class="trackers" aria-label="Project trackers">' +
+    '<a href="' + projectUrl + '"' + active('master') + '>Master Data</a>' +
+    '<a href="' + projectUrl + '&amp;tracker=opening"' + active('opening') + '>Opening Balances</a></nav>' :
+    legacy ? '<nav class="trackers" aria-label="Project trackers"><a href="/?legacy=1" aria-current="page">Master Data</a>' +
+    '<a href="/?new=opening#create-shared">Set up Opening Balances</a></nav>' : '';
+  const labels = opening ? { ...milestoneLabels, expectedReceipt:'Opening balance file expected', actualReceipt:'Opening balance file received' } : milestoneLabels;
   const projectName = escapeHTML(project?.name ?? 'Kandetiya Agro');
   const orgBadge = project && !project.seeded
     ? project.scopes.map(name => '<span>' + escapeHTML(name) + '</span>').join('')
     : '<span>1000 · Company code</span><span>1110 · Pannala</span><span>1120 · Marawila</span><span>1200 · Head office</span>';
   return String.raw`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${projectName} | Master Data Tracker</title>
+<title>${projectName} | ${title}</title>
 <style>
 :root{font:16px system-ui,sans-serif;color:#15342a;background:#f2f6f3;--ink:#15342a;--muted:#546a61;--line:#dce7df;--green:#0e674c;--white:#fff}
 *{box-sizing:border-box}body{margin:0}button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{opacity:.55;cursor:wait}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #58ad8f;outline-offset:2px}
 .wrap{width:min(1440px,calc(100% - 64px));margin:auto}header{background:#102f25;color:#fff;border-bottom:1px solid #315146}.brand{min-height:68px;display:flex;align-items:center;gap:12px}.mark{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;background:#aee9c6;color:#12382b;font-weight:850}.brand strong{display:block}.brand small{display:block;color:#c4ded2}.hero{background:radial-gradient(ellipse at 89% 15%,#20553f 0%,#133c2e 45%,#102f25 86%);color:white;padding:36px 0 68px}.hero h1{font-size:clamp(2.1rem,5vw,3.4rem);letter-spacing:-.055em;margin:10px 0 10px;line-height:1.04}.hero p{color:#d2e9df;margin:0}.org{font-size:.875rem;color:#d2e9df;display:flex;flex-wrap:wrap;gap:10px 18px;margin-top:20px}.org span{border:1px solid #4d7161;border-radius:7px;padding:6px 9px}
+ .trackers{display:flex;gap:7px;flex-wrap:wrap;margin-top:21px}.trackers a{font-size:.9rem;color:#e0f5e9;text-decoration:none;padding:8px 13px;border:1px solid #4d7161;border-radius:8px}.trackers a[aria-current=page]{background:#e0f5e9;color:#15342a;font-weight:750}
 main{margin-top:-35px!important;padding-bottom:45px}.panel{background:white;border:1px solid var(--line);border-radius:15px;box-shadow:0 5px 20px #163d2710}.phasebar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:11px 16px}.tabs{display:flex;gap:6px;background:#edf4ef;border-radius:9px;padding:4px}.tabs button{min-width:82px;border:0;background:transparent;padding:8px 16px;color:var(--muted);font-weight:700;border-radius:7px}.tabs button[aria-pressed=true]{background:#fff;color:var(--green);box-shadow:0 1px 5px #173a2420}.phase-label{color:var(--muted);font-size:.875rem}
 .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:17px 0}.metric{padding:15px 18px;min-height:104px}.metric span{font-size:.875rem;color:var(--muted)}.metric strong{display:block;font-size:1.9rem;letter-spacing:-.04em;margin:4px 0}.metric .sub{font-size:.8rem}.metric.alert strong{color:#963c32}
 .workspace{overflow:hidden}.heading,.filters{padding:16px 18px;display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.heading h2{font-size:1.25rem;margin:0 0 3px}.heading p{font-size:.875rem;margin:0;color:var(--muted)}.actions{display:flex;gap:8px;flex-wrap:wrap}.btn{border:1px solid #cbdcd1;background:white;border-radius:8px;padding:8px 12px;color:var(--ink);font-size:.875rem;font-weight:700}.primary{background:#0e674c;color:white;border-color:#0e674c}.filters{border-top:1px solid var(--line);justify-content:flex-start;padding-block:12px}.filters input{flex:1;min-width:190px}.filters select{max-width:245px}input,select,textarea{color:var(--ink);background:white;border:1px solid #bfcfc5;border-radius:8px;padding:8px 10px;min-width:0}.filters input,.filters select{font-size:.875rem}.filters select,form select{appearance:none;padding-right:30px;background-image:linear-gradient(45deg,transparent 50%,#526b60 50%),linear-gradient(135deg,#526b60 50%,transparent 50%);background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;background-size:5px 5px;background-repeat:no-repeat}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:965px;text-align:left}th{background:#edf4ef;color:#39564b;font-weight:700}td,th{font-size:.875rem;padding:12px 11px;border-bottom:1px solid var(--line)}td:first-child,th:first-child{padding-left:18px}td:last-child,th:last-child{padding-right:18px}td small{display:block;color:var(--muted);margin-top:4px}.record{font-weight:700}.pill{display:inline-block;font-size:.875rem;background:#eef2ef;padding:4px 8px;border-radius:6px;white-space:nowrap}.pill.done{background:#dff4e6;color:#166544}.pill.blocked{background:#fce9e6;color:#963c32}.pill.active{background:#e8f0fc;color:#224c85}.pill.ready{background:#fbf0d3;color:#755011}.overdue{color:#963c32;font-weight:700}.message.saved{color:var(--green)}.message{margin:12px 18px;color:#963c32}.empty{text-align:center;padding:34px 16px;color:var(--muted)}footer{padding:14px 18px;color:var(--muted);font-size:.875rem}
@@ -152,22 +176,22 @@ legend{font-weight:750;padding-inline:5px}.history-entry{display:grid;grid-templ
 </style></head>
 <body>
 <header><div class="wrap brand"><div class="mark" aria-hidden="true">${project && !project.seeded ? "MD" : "KA"}</div><div><strong>${projectName}</strong><small>SAP S/4HANA Public Cloud</small>${project || legacy ? '<a style="color:#e0f5e9" href="' + (project && project.role !== 'shared' ? '/?private=1' : '/') + '">All projects</a>' : ''}</div></div></header>
-<section class="hero"><div class="wrap"><h1>Master Data Tracker</h1><p>Track data preparation, migration, validation and sign-off for each phase.</p><div class="org">${orgBadge}</div></div></section>
+<section class="hero"><div class="wrap"><h1>${title}</h1><p>${opening ? 'Track opening balance migration and reconciliation for each phase.' : 'Track data preparation, migration, validation and sign-off for each phase.'}</p><div class="org">${orgBadge}</div>${trackerNav}</div></section>
 <main class="wrap">
 <div class="panel phasebar"><div class="tabs" role="group" aria-label="Project phase"><button type="button" data-phase="uat" aria-pressed="true">UAT</button><button type="button" data-phase="live" aria-pressed="false">Live</button></div><div class="phase-label" id="environment"></div></div>
 <section class="metrics" aria-label="Phase summary">
-<div class="panel metric"><span>Master data objects</span><strong id="total">—</strong><span class="sub">In this phase</span></div>
+<div class="panel metric"><span>${opening ? 'Opening balance items' : 'Master data objects'}</span><strong id="total">—</strong><span class="sub">In this phase</span></div>
 <div class="panel metric"><span>Signed off</span><strong id="signed">—</strong><span class="sub" id="percentage">Phase completion</span></div>
 <div class="panel metric alert"><span>Blocked</span><strong id="blocked">—</strong><span class="sub">Need action</span></div>
 <div class="panel metric"><span>Overdue</span><strong id="late">—</strong><span class="sub">Due date or file receipt past due</span></div>
 </section>
-<section class="panel workspace"><div class="heading"><div><h2>Migration checklist</h2><p id="description"></p></div><div class="actions"><button class="btn" id="refresh">Refresh</button><button class="btn" id="export" disabled>Export CSV</button><button class="btn primary" id="add" disabled>+ Add object</button></div></div>
+<section class="panel workspace"><div class="heading"><div><h2>${opening ? 'Opening balance checklist' : 'Migration checklist'}</h2><p id="description"></p></div><div class="actions"><button class="btn" id="refresh">Refresh</button><button class="btn" id="export" disabled>Export CSV</button><button class="btn primary" id="add" disabled>+ Add ${opening ? 'item' : 'object'}</button></div></div>
 <div class="filters"><input type="search" id="search" placeholder="Search objects, owners or notes" aria-label="Search"><select id="module" aria-label="Module"></select><select id="scope" aria-label="Organization"></select><select id="status" aria-label="Status"></select></div>
 <div class="message" id="message" role="status" hidden></div>
-<div class="table-wrap"><table><thead><tr><th>Data object</th><th>Organization</th><th>Owner</th><th>Status</th><th>Due date</th><th>File milestones</th><th>Planned / Loaded / Validated</th><th>Actions</th></tr></thead><tbody id="entries"></tbody></table></div><footer id="results" aria-live="polite"></footer></section>
+<div class="table-wrap"><table><thead><tr><th>${opening ? 'Opening balance item' : 'Data object'}</th><th>Organization</th><th>Owner</th><th>Status</th><th>Due date</th><th>File milestones</th><th>Planned / Loaded / Validated</th><th>Actions</th></tr></thead><tbody id="entries"></tbody></table></div><footer id="results" aria-live="polite"></footer></section>
 </main>
 <dialog id="editor"><form id="form"><h2 id="editor-title"></h2><p id="editor-phase"></p><div class="fields">
-<label class="wide">Data object<input name="name" required maxlength="120"></label>
+<label class="wide">${opening ? 'Opening balance item' : 'Data object'}<input name="name" required maxlength="120"></label>
 <label>Module<select name="module" required></select></label><label>Organization<select name="scope" required></select></label>
 <label>Owner<input name="owner" maxlength="100"></label><label>Due date<input name="due" type="date"></label>
 <label class="wide">Status<select name="status" required></select></label>
@@ -178,13 +202,13 @@ legend{font-weight:750;padding-inline:5px}.history-entry{display:grid;grid-templ
 <label class="wide">Notes, blockers or sign-off reference<textarea name="notes" rows="3" maxlength="2000"></textarea></label>
 </div><p id="form-error" role="alert"></p><div class="actions"><button type="button" id="cancel" class="btn">Cancel</button><button id="save" class="btn primary">Save changes</button></div></form></dialog>
 <script>
-const options = ${JSON.stringify({ modules, scopes: project?.scopes ?? scopes, statuses, blank, phaseNames, milestoneLabels, historyLabels, projectId: project?.id ?? '', projectSlug: project ? project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project' : 'kandetiya' }).replaceAll('<', '\\u003c')};
+const options = ${JSON.stringify({ modules, scopes: project?.scopes ?? scopes, statuses, blank, phaseNames, milestoneLabels: labels, historyLabels, kind, projectId: project?.id ?? '', projectSlug: project ? project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project' : 'kandetiya' }).replaceAll('<', '\\u003c')};
 const el = id => document.getElementById(id);
 const form = el('form');
 const editor = el('editor');
 const filters = ['module','scope','status'];
 const valueSets = [options.modules,options.scopes,options.statuses];
-const projectQuery = options.projectId ? '&project=' + encodeURIComponent(options.projectId) :
+const projectQuery = options.projectId ? '&project=' + encodeURIComponent(options.projectId) + '&tracker=' + encodeURIComponent(options.kind) :
   new URLSearchParams(location.search).get('legacy') === '1' ? '&legacy=1' : '';
 let phase = 'uat', entries = [], filtered = [], editing, editPhase, loaded = false, requestNumber = 0;
 
@@ -419,7 +443,7 @@ el('export').onclick = () => {
   const url = URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
   const link = node('a','');
   link.href = url;
-  link.download = options.projectSlug + '-master-data-' + phase + '.csv';
+  link.download = options.projectSlug + (options.kind === 'opening' ? '-opening-balances-' : '-master-data-') + phase + '.csv';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url),1000);
 };
