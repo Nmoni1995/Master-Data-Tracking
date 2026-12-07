@@ -47,12 +47,14 @@ const json = (data, status = 200) => Response.json(data, { status, headers: { 'C
 
 async function tracker(request, env, url) {
   const phase = url.searchParams.get('phase');
+  const project = env.TRACKER_PROJECT;
+  const allowedScopes = project?.scopes ?? scopes;
   if (!Object.hasOwn(phaseNames, phase)) return json({ error: 'Select UAT or Live.' }, 400);
 
   if (request.method === 'GET') {
     const { results } = await env.DB.prepare('SELECT id, data, revision, updated_at FROM tracker_entries WHERE phase = ?').bind(phase).all();
     const saved = new Map(results.map(row => [row.id, { ...blank, ...JSON.parse(row.data), id: row.id, revision: row.revision, updated: row.updated_at }]));
-    const defaults = checklist.map(item => {
+    const defaults = (project && !project.seeded ? [] : checklist).map(item => {
       const entry = saved.get(item.id);
       saved.delete(item.id);
       return entry ?? { ...blank, ...item };
@@ -69,7 +71,7 @@ async function tracker(request, env, url) {
   if (!input || typeof input !== 'object') return json({ error: 'Invalid entry.' }, 400);
   const clean = field => typeof input[field] === 'string' ? input[field].trim() : '';
   const data = { name: clean('name'), owner: clean('owner'), module: clean('module'), scope: clean('scope'), status: clean('status'), due: clean('due'), notes: clean('notes') };
-  if (!data.name || data.name.length > 120 || data.owner.length > 100 || data.notes.length > 2000 || !modules.includes(data.module) || !scopes.includes(data.scope) || !statuses.includes(data.status)) return json({ error: 'Check the object name, module, scope, status and field lengths.' }, 400);
+  if (!data.name || data.name.length > 120 || data.owner.length > 100 || data.notes.length > 2000 || !modules.includes(data.module) || !allowedScopes.includes(data.scope) || !statuses.includes(data.status)) return json({ error: 'Check the object name, module, scope, status and field lengths.' }, 400);
   if (data.due && !validDate(data.due)) return json({ error: 'Enter a valid due date.' }, 400);
   data.milestones = {};
   for (const [key, label] of Object.entries(milestoneLabels)) {
@@ -109,7 +111,7 @@ async function tracker(request, env, url) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env = {}) {
     const url = new URL(request.url);
     if (url.pathname === '/api/tracker') {
       try { return await tracker(request, env, url); }
@@ -119,13 +121,22 @@ export default {
       }
     }
     if (url.pathname !== '/') return new Response('Page unavailable', { status: 404 });
-    return new Response(page, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+    return new Response(renderPage(env.TRACKER_PROJECT), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
   }
 };
 
-const page = String.raw`<!doctype html>
+const escapeHTML = value => value.replace(/[&<>"']/g, character => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+})[character]);
+
+function renderPage(project) {
+  const projectName = escapeHTML(project?.name ?? 'Kandetiya Agro');
+  const orgBadge = project && !project.seeded
+    ? project.scopes.map(name => '<span>' + escapeHTML(name) + '</span>').join('')
+    : '<span>1000 · Company code</span><span>1110 · Pannala</span><span>1120 · Marawila</span><span>1200 · Head office</span>';
+  return String.raw`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kandetiya Agro | Master Data Tracker</title>
+<title>${projectName} | Master Data Tracker</title>
 <style>
 :root{font:16px system-ui,sans-serif;color:#15342a;background:#f2f6f3;--ink:#15342a;--muted:#546a61;--line:#dce7df;--green:#0e674c;--white:#fff}
 *{box-sizing:border-box}body{margin:0}button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{opacity:.55;cursor:wait}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #58ad8f;outline-offset:2px}
@@ -140,8 +151,8 @@ legend{font-weight:750;padding-inline:5px}.history-entry{display:grid;grid-templ
 @media(max-width:750px){.wrap{width:calc(100% - 26px)}.hero{padding-top:27px}.metrics{grid-template-columns:repeat(2,1fr);gap:8px}.phasebar{padding-inline:10px}.phase-label{text-align:right}.filters select{flex:1;max-width:none}.filters input{flex-basis:100%}.heading,.filters{padding-inline:12px}.history-entry{grid-template-columns:minmax(0,1fr) auto}.history-entry label:nth-child(2){grid-row:2;grid-column:1/-1}.history-entry button{grid-row:1;grid-column:2}}
 </style></head>
 <body>
-<header><div class="wrap brand"><div class="mark" aria-hidden="true">KA</div><div><strong>Kandetiya Agro</strong><small>SAP S/4HANA Public Cloud</small></div></div></header>
-<section class="hero"><div class="wrap"><h1>Master Data Tracker</h1><p>Track data preparation, migration, validation and sign-off for each phase.</p><div class="org"><span>1000 · Company code</span><span>1110 · Pannala</span><span>1120 · Marawila</span><span>1200 · Head office</span></div></div></section>
+<header><div class="wrap brand"><div class="mark" aria-hidden="true">${project && !project.seeded ? "MD" : "KA"}</div><div><strong>${projectName}</strong><small>SAP S/4HANA Public Cloud</small>${project ? '<a style="color:#e0f5e9" href="/">All projects</a>' : ''}</div></div></header>
+<section class="hero"><div class="wrap"><h1>Master Data Tracker</h1><p>Track data preparation, migration, validation and sign-off for each phase.</p><div class="org">${orgBadge}</div></div></section>
 <main class="wrap">
 <div class="panel phasebar"><div class="tabs" role="group" aria-label="Project phase"><button type="button" data-phase="uat" aria-pressed="true">UAT</button><button type="button" data-phase="live" aria-pressed="false">Live</button></div><div class="phase-label" id="environment"></div></div>
 <section class="metrics" aria-label="Phase summary">
@@ -167,12 +178,13 @@ legend{font-weight:750;padding-inline:5px}.history-entry{display:grid;grid-templ
 <label class="wide">Notes, blockers or sign-off reference<textarea name="notes" rows="3" maxlength="2000"></textarea></label>
 </div><p id="form-error" role="alert"></p><div class="actions"><button type="button" id="cancel" class="btn">Cancel</button><button id="save" class="btn primary">Save changes</button></div></form></dialog>
 <script>
-const options = ${JSON.stringify({ modules, scopes, statuses, blank, phaseNames, milestoneLabels, historyLabels })};
+const options = ${JSON.stringify({ modules, scopes: project?.scopes ?? scopes, statuses, blank, phaseNames, milestoneLabels, historyLabels, projectId: project?.id ?? '', projectSlug: project ? project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project' : 'kandetiya' }).replaceAll('<', '\\u003c')};
 const el = id => document.getElementById(id);
 const form = el('form');
 const editor = el('editor');
 const filters = ['module','scope','status'];
 const valueSets = [options.modules,options.scopes,options.statuses];
+const projectQuery = options.projectId ? '&project=' + encodeURIComponent(options.projectId) : '';
 let phase = 'uat', entries = [], filtered = [], editing, editPhase, loaded = false, requestNumber = 0;
 
 for (const [index, field] of filters.entries()) {
@@ -253,7 +265,7 @@ async function refresh() {
   el('add').disabled = true;
   render();
   try {
-    const response = await fetch('/api/tracker?phase=' + phase);
+    const response = await fetch('/api/tracker?phase=' + phase + projectQuery);
     const result = await response.json();
     if (number !== requestNumber) return;
     if (!response.ok) throw new Error(result.error);
@@ -330,7 +342,15 @@ function render() {
     const button = node('button','Edit','btn');
     button.setAttribute('aria-label','Edit ' + item.name);
     button.onclick = () => openEditor(item);
-    row.insertCell().append(button);
+    const actions = row.insertCell();
+    actions.append(button);
+    if (options.projectId) {
+      const files = node('button','Files','btn');
+      files.style.marginInlineStart = '6px';
+      files.setAttribute('aria-label','Files for ' + item.name);
+      files.onclick = () => window.openTrackerFiles(item, phase);
+      actions.append(files);
+    }
   }
   el('results').textContent = loaded ? 'Showing ' + filtered.length + ' of ' + entries.length + ' objects' : '';
 }
@@ -369,7 +389,7 @@ form.onsubmit = async event => {
   el('save').disabled = el('cancel').disabled = true;
   el('form-error').textContent = '';
   try {
-    const response = await fetch('/api/tracker?phase=' + editPhase,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
+    const response = await fetch('/api/tracker?phase=' + editPhase + projectQuery,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});
     const result = await response.json();
     if (!response.ok) throw new Error(result.error);
     const index = entries.findIndex(item => item.id === result.id);
@@ -398,9 +418,11 @@ el('export').onclick = () => {
   const url = URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));
   const link = node('a','');
   link.href = url;
-  link.download = 'kandetiya-master-data-' + phase + '.csv';
+  link.download = options.projectSlug + '-master-data-' + phase + '.csv';
   link.click();
   setTimeout(() => URL.revokeObjectURL(url),1000);
 };
 refresh();
-</script></body></html>`;
+</script>
+${project ? '<script type="module" src="/api/projects?action=client"></script>' : ''}</body></html>`;
+}

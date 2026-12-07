@@ -10,9 +10,21 @@ The tracker keeps separate UAT and Live checklists for SAP S/4HANA master data. 
 2. Connect a Neon PostgreSQL database to the Vercel project and make its connection string available as the server-side `DATABASE_URL` environment variable. The production build initializes the tracker table using `drizzle/0000_tracker.sql`.
 3. Redeploy after connecting the database. Open the production URL and switch between UAT and Live.
 
-The Vercel tracker has no app sign-in. Anyone who can open the production URL can view and edit tracker entries.
+## Enable private projects and email sign-in
 
-Vercel uses its connected Neon database. The existing ChatGPT Sites deployment uses its own Cloudflare D1 database, so existing tracker records do not automatically appear on Vercel.
+Add the following server-side variables to the Vercel **Production** environment together, then redeploy.
+
+| Variable | Value |
+| --- | --- |
+| `TRACKER_ADMIN_EMAIL` | The first project owner's email address. |
+| `TRACKER_FROM_EMAIL` | A sender on a domain verified in Resend. |
+| `RESEND_API_KEY` | A Resend sending key. |
+
+The app uses Vercel's system variable `VERCEL_PROJECT_PRODUCTION_URL` for sign-in links. Email links expire after 15 minutes and can be used once. The tracker creates the private Kandetiya Agro project and copies its existing Vercel entries when the first project owner opens the project list. Each project owner can invite teammates by email. Authenticated users can create projects, and project members can access their own UAT and Live trackers.
+
+Open a saved data object and select **Files** to upload a received master, uploaded master, client confirmation, or amended version. Uploads are limited to 4 MB each and 50 MB per project. New uploads add versions without replacing prior files.
+
+Until email sign-in is configured, the existing Vercel tracker remains accessible at the production URL and private projects and uploads are unavailable. The separate ChatGPT Sites deployment uses Cloudflare D1 and is outside the Vercel data migration.
 
 ## Build for ChatGPT Sites
 
