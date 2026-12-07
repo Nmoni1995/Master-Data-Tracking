@@ -5,10 +5,14 @@ const opening = params.get('tracker') === 'opening';
 const selectedTracker = opening ? '&tracker=opening' : '';
 const base = '/api/projects?project=' + encodeURIComponent(project) + selectedTracker;
 const labels = {
+  template: 'Template',
   received: opening ? 'Received opening balances' : 'Received master',
   uploaded: opening ? 'Uploaded opening balances' : 'Uploaded master',
-  confirmation: 'Client confirmation',
-  amended: 'Amended version'
+  'upload-result': 'Upload result or error log',
+  'confirmation-sent': 'Confirmation sent',
+  confirmation: 'Client confirmation or sign-off',
+  amended: 'Amended version',
+  other: 'Other'
 };
 const make = (tag, text) => {
   const element = document.createElement(tag);
@@ -25,7 +29,7 @@ const dialog = make('dialog');
 dialog.innerHTML = '<form id="tracker-file-form"><h2>Files</h2><p id="tracker-file-context"></p>' +
   '<div id="tracker-file-list"></div><fieldset id="tracker-file-controls"><legend>Upload a file</legend>' +
   '<div class="fields"><label>File type<select name="category" required></select></label>' +
-  '<label>File · up to 4 MB<input name="file" type="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.doc,.eml,.msg,.png,.jpg,.jpeg,.webp,.txt" required></label></div></fieldset>' +
+  '<label>File · up to 4 MB<input name="file" type="file" accept=".xlsx,.xlsm,.xls,.csv,.pdf,.docx,.doc,.eml,.msg,.png,.jpg,.jpeg,.webp,.txt,.zip" required></label></div></fieldset>' +
   '<p id="tracker-file-message" role="status"></p><div class="actions"><button type="button" class="btn" id="tracker-file-close">Close</button><button type="submit" class="btn primary" id="tracker-file-submit">Upload</button></div></form>';
 document.body.append(dialog);
 const form = dialog.querySelector('form');

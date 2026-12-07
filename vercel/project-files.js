@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { privateHeaders } from './project-auth.js';
 import { trackerTables } from './tracker-kind.js';
 
-export const categories = ['received', 'uploaded', 'confirmation', 'amended'];
+export const categories = ['template', 'received', 'amended', 'uploaded', 'upload-result', 'confirmation-sent', 'confirmation', 'other'];
 const maxFile = 4000000;
 const maxProjectBytes = 50000000;
 const headerType = 'application/octet-stream';
-const supported = /\.(xlsx|xlsm|xls|csv|pdf|docx|doc|eml|msg|png|jpe?g|webp|txt)$/i;
+const supported = /\.(xlsx|xlsm|xls|csv|pdf|docx|doc|eml|msg|png|jpe?g|webp|txt|zip)$/i;
 
 export function attachmentContext(url) {
   const phase = url.searchParams.get('phase');
@@ -29,7 +29,7 @@ export async function uploadFile(sql, project, { phase, entry }, file, category,
     return { error: 'Choose a supported file of up to 4 MB and select a file type.' };
   }
   const filename = file.name.replace(/[\u0000-\u001f\u007f/\\]/g, '_').trim();
-  if (!filename || filename.length > 255 || !supported.test(filename)) return { error: 'Choose an Excel, CSV, PDF, Word, email, image or text file.' };
+  if (!filename || filename.length > 255 || !supported.test(filename)) return { error: 'Choose an Excel, CSV, PDF, Word, email, image, text or ZIP file.' };
   const bytes = Buffer.from(await file.arrayBuffer()).toString('base64');
   const id = randomUUID();
   const [stored] = await sql`
@@ -55,4 +55,12 @@ export async function downloadFile(sql, project, fileId, kind) {
   return new Response(Buffer.from(file.payload, 'base64'), {
     headers: { ...privateHeaders, 'Content-Type': headerType, 'Content-Disposition': "attachment; filename*=UTF-8''" + name }
   });
+}
+
+export async function hasEvidence(sql, project, kind, phase, entry, category) {
+  const table = sql.unsafe(trackerTables(kind).attachments);
+  const [record] = await sql`
+    SELECT 1 FROM ${table} WHERE project_id = ${project} AND phase = ${phase}
+      AND entry_id = ${entry} AND category = ${category} LIMIT 1`;
+  return Boolean(record);
 }

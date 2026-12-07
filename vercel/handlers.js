@@ -5,6 +5,7 @@ import { projectHtml, projectJson } from './project-routes.js';
 import { portalPage, sharedPortalPage } from './project-portal.js';
 import { projectFor, sharedProjectFor } from './project-store.js';
 import { trackerKind, trackerTables } from './tracker-kind.js';
+import { hasEvidence } from './project-files.js';
 
 const noStore = { 'Cache-Control': 'private, no-store' };
 const serviceUnavailable = error => Response.json({ error }, { status: 503, headers: noStore });
@@ -21,7 +22,11 @@ function trackerDatabase(sql, projectId, kind = 'master') {
     prepare(statement) {
       let parameter = 0;
       const operation = statement.split(' ', 1)[0];
-      const scoped = projectId ? projectStatements[operation] : statement;
+      const scoped = projectId
+        ? statement.startsWith('SELECT data FROM')
+          ? `SELECT data FROM ${entries} WHERE project_id = ? AND phase = ? AND id = ?`
+          : projectStatements[operation]
+        : statement;
       const query = scoped.replaceAll('?', () => '$' + ++parameter);
       return {
         bind(...values) {
@@ -101,7 +106,12 @@ export const trackerHandler = {
       const email = !shared && config ? await viewer(sql, request) : '';
       const project = shared || (email && await projectFor(sql, id, email, email === config.admin));
       if (!project) return projectJson({ error: 'Project unavailable.' }, 404);
-      return worker.fetch(atPath(request, '/api/tracker'), { DB: trackerDatabase(sql, project.id, kind), TRACKER_PROJECT: project, TRACKER_KIND: kind });
+      return worker.fetch(atPath(request, '/api/tracker'), {
+        DB: trackerDatabase(sql, project.id, kind),
+        TRACKER_PROJECT: project,
+        TRACKER_KIND: kind,
+        TRACKER_HAS_EVIDENCE: (phase, entry, category) => hasEvidence(sql, project.id, kind, phase, entry, category)
+      });
     } catch {
       return serviceUnavailable('Check the Vercel DATABASE_URL configuration.');
     }

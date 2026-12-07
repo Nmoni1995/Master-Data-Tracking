@@ -52,7 +52,111 @@ const historyLabels = { amendments: 'Amendments', revisions: 'Revisions' };
 const validDate = date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date)
   && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
 
-const blank = { milestones: {}, amendments: [], revisions: [], owner: '', due: '', status: 'Not started', planned: null, loaded: null, validated: null, notes: '', revision: 0, updated: '' };
+const stageNames = ['Template Shared', 'Master File to be Received', 'Revisions', 'Upload Master File', 'Sent for Confirmation', 'Revisions of Uploaded Masters', 'Confirmation from Client'];
+const stageStatuses = ['Not Started', 'In Progress', 'Completed', 'Not Required', 'On Hold'];
+
+function stageTools(names, statuses) {
+  const day = 86400000;
+  const dateValue = iso => Date.parse(iso + 'T00:00:00Z');
+  const iso = value => new Date(value).toISOString().slice(0, 10);
+  const valid = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    Number.isFinite(dateValue(value)) && iso(dateValue(value)) === value;
+  const finished = stage => ['Completed', 'Not Required'].includes(stage.status);
+  const blank = () => names.map(() => ({ status: statuses[0], mode: 'days', plannedDays: '', plannedEnd: '', actualStart: '', actualEnd: '', notes: '' }));
+  const today = () => {
+    const parts = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Colombo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts();
+    return ['year','month','day'].map(type => parts.find(part => part.type === type).value).join('-');
+  };
+  function calculate(input, current = today()) {
+    const start = input?.start ?? '';
+    const workdays = input?.workdays ?? [1,2,3,4,5];
+    const holidays = input?.holidays ?? [];
+    if (start && !valid(start)) throw new Error('Enter a valid item start date.');
+    if (!Array.isArray(workdays) || !workdays.length || workdays.length > 7 || workdays.some(n => !Number.isInteger(n) || n < 0 || n > 6)) throw new Error('Select at least one working day.');
+    if (!Array.isArray(holidays) || holidays.length > 120 || holidays.some(value => !valid(value))) throw new Error('Enter up to 120 holiday dates in YYYY-MM-DD format.');
+    const selected = new Set(workdays);
+    const excluded = new Set(holidays);
+    const working = value => selected.has(new Date(value).getUTCDay()) && !excluded.has(iso(value));
+    const next = value => {
+      while (!working(value)) value += day;
+      return value;
+    };
+    const difference = (a,b) => Math.round((dateValue(a) - dateValue(b)) / day);
+    const count = (a,b) => {
+      const length = difference(b,a);
+      if (length < 0) return 0;
+      if (length > 3660) throw new Error('Date ranges cannot exceed ten years.');
+      let total = 0;
+      for (let value = dateValue(a), end = dateValue(b); value <= end; value += day) if (working(value)) total++;
+      return total;
+    };
+    const stages = input?.stages ?? blank();
+    if (!Array.isArray(stages) || stages.length !== names.length) throw new Error('The workflow requires seven stages.');
+    let plannedCursor = start ? next(dateValue(start)) : null;
+    let previousComplete = true;
+    let previousActual = '';
+    const calculated = stages.map((value, index) => {
+      const fail = message => { throw new Error(names[index] + '. ' + message); };
+      const status = value?.status ?? statuses[0];
+      const mode = value?.mode ?? 'days';
+      const requestedDays = value?.plannedDays;
+      const requestedEnd = value?.plannedEnd ?? '';
+      const actualStart = value?.actualStart ?? '';
+      const actualEnd = value?.actualEnd ?? '';
+      const notes = typeof value?.notes === 'string' ? value.notes.trim() : '';
+      if (!statuses.includes(status) || !['days','end'].includes(mode) || notes.length > 1000) fail('Check the status, planning method and remarks.');
+      if (status === 'Not Required' && ![2,5].includes(index)) fail('Only revision stages can be skipped.');
+      if (status !== statuses[0] && !previousComplete) fail('Complete or skip the previous stage first.');
+      if (actualStart && (!valid(actualStart) || actualStart > current || (previousActual && actualStart < previousActual))) fail('Enter an actual start date after the previous stage and no later than today.');
+      if (actualEnd && (!valid(actualEnd) || actualEnd > current || !actualStart || actualEnd < actualStart)) fail('Enter a completion date between its actual start and today.');
+      if (status === 'Completed' && !actualEnd) fail('Enter both actual dates before completing the stage.');
+      if (status === 'In Progress' && !actualStart) fail('Enter an actual start date.');
+      if (actualEnd && status !== 'Completed') fail('Set the status to Completed when a completion date is entered.');
+      if (actualStart && ['Not Started','Not Required'].includes(status)) fail('Choose In Progress, On Hold or Completed for a started stage.');
+      previousComplete = finished({status});
+      if (actualEnd) previousActual = actualEnd;
+
+      let plannedStart = '', plannedEnd = '', plannedDays = null;
+      if (status !== 'Not Required') {
+        const setDays = mode === 'days' && requestedDays !== undefined && requestedDays !== null && requestedDays !== '';
+        const setEnd = mode === 'end' && requestedEnd !== '';
+        if ((setDays || setEnd) && plannedCursor === null) fail('Enter the item start date and finish planning the preceding stages.');
+        if (plannedCursor !== null) plannedStart = iso(plannedCursor);
+        if (setDays) {
+          plannedDays = Number(requestedDays);
+          if (!Number.isInteger(plannedDays) || plannedDays < 1 || plannedDays > 366) fail('Enter 1 to 366 working days.');
+          let end = plannedCursor;
+          for (let remaining = plannedDays - 1; remaining > 0; remaining--) end = next(end + day);
+          plannedEnd = iso(end);
+        } else if (setEnd) {
+          if (!valid(requestedEnd) || requestedEnd < plannedStart || !working(dateValue(requestedEnd))) fail('Choose a planned end on or after the planned start and on a working day.');
+          plannedEnd = requestedEnd;
+          plannedDays = count(plannedStart, plannedEnd);
+        }
+        plannedCursor = plannedEnd ? next(dateValue(plannedEnd) + day) : null;
+      }
+      return { status, mode, plannedStart, plannedEnd, plannedDays, actualStart, actualEnd, notes,
+        actualDays: actualStart && actualEnd ? count(actualStart, actualEnd) : null,
+        elapsedDays: actualStart && !actualEnd ? count(actualStart, current) : null,
+        remainingDays: plannedEnd && !previousComplete ? count(iso(dateValue(current) + day), plannedEnd) : null,
+        variance: actualEnd && plannedEnd ? difference(actualEnd, plannedEnd) : null };
+    });
+    return { start, workdays:[...selected].sort(), holidays:[...excluded].sort(), stages:calculated };
+  }
+  function summary(flow, current = today()) {
+    const stages = flow?.stages ?? blank();
+    const completed = stages.filter(finished).length;
+    const index = stages.findIndex(stage => !finished(stage));
+    return { percent: Math.round(completed / names.length * 100), current: names[index] ?? 'All stages complete',
+      overdue: stages.some(stage => stage.plannedEnd && stage.plannedEnd < current && !finished(stage)),
+      complete: completed === names.length };
+  }
+  return { blank, calculate, summary, today };
+}
+
+const workflow = stageTools(stageNames, stageStatuses);
+
+const blank = { clientContact: '', workflow: null, revisionThreshold: 3, milestones: {}, amendments: [], revisions: [], owner: '', due: '', status: 'Not started', planned: null, loaded: null, validated: null, notes: '', revision: 0, updated: '' };
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 
 async function tracker(request, env, url) {
@@ -83,8 +187,8 @@ async function tracker(request, env, url) {
   try { input = JSON.parse(raw); } catch { return json({ error: 'Invalid entry.' }, 400); }
   if (!input || typeof input !== 'object') return json({ error: 'Invalid entry.' }, 400);
   const clean = field => typeof input[field] === 'string' ? input[field].trim() : '';
-  const data = { name: clean('name'), owner: clean('owner'), module: clean('module'), scope: clean('scope'), status: clean('status'), due: clean('due'), notes: clean('notes') };
-  if (!data.name || data.name.length > 120 || data.owner.length > 100 || data.notes.length > 2000 || !modules.includes(data.module) || !allowedScopes.includes(data.scope) || !statuses.includes(data.status)) return json({ error: 'Check the object name, module, scope, status and field lengths.' }, 400);
+  const data = { name: clean('name'), clientContact: clean('clientContact'), owner: clean('owner'), module: clean('module'), scope: clean('scope'), status: clean('status'), due: clean('due'), notes: clean('notes') };
+  if (!data.name || data.name.length > 120 || data.owner.length > 100 || data.clientContact.length > 150 || data.notes.length > 2000 || !modules.includes(data.module) || !allowedScopes.includes(data.scope) || !statuses.includes(data.status)) return json({ error: 'Check the object name, module, scope, status and field lengths.' }, 400);
   if (data.due && !validDate(data.due)) return json({ error: 'Enter a valid due date.' }, 400);
   data.milestones = {};
   for (const [key, label] of Object.entries(milestoneLabels)) {
@@ -101,10 +205,20 @@ async function tracker(request, env, url) {
       if (!validDate(entry?.date) || !details || details.length > 1000) {
         return json({ error: 'Enter a valid date and up to 1,000 characters of details for each entry in ' + label.toLowerCase() + '.' }, 400);
       }
-      history.push({ date: entry.date, details });
+      const raisedBy = typeof entry.raisedBy === 'string' ? entry.raisedBy.trim() : '';
+      const resolved = entry.resolved ?? '';
+      const plannedDays = entry.plannedDays === undefined || entry.plannedDays === null || entry.plannedDays === '' ? null : Number(entry.plannedDays);
+      if (raisedBy.length > 100 || (resolved && (!validDate(resolved) || resolved < entry.date || resolved > workflow.today())) ||
+          (plannedDays !== null && (!Number.isInteger(plannedDays) || plannedDays < 1 || plannedDays > 366))) {
+        return json({ error: 'Check the revision owner, planned days and resolution date.' }, 400);
+      }
+      history.push({ date: entry.date, details, raisedBy, resolved, plannedDays });
     }
     data[key] = history;
   }
+  const threshold = input.revisionThreshold === undefined || input.revisionThreshold === '' ? 3 : Number(input.revisionThreshold);
+  if (!Number.isInteger(threshold) || threshold < 0 || threshold > 200) return json({ error: 'Enter a revision threshold between 0 and 200.' }, 400);
+  data.revisionThreshold = threshold;
   for (const field of ['planned', 'loaded', 'validated']) {
     const count = input[field];
     if (count !== null && (!Number.isSafeInteger(count) || count < 0 || count > 1000000000)) return json({ error: 'Enter whole record counts of 0 to 1,000,000,000.' }, 400);
@@ -114,6 +228,38 @@ async function tracker(request, env, url) {
   const id = input.id || crypto.randomUUID();
   const revision = input.revision;
   if (typeof id !== 'string' || !/^[a-z0-9-]{1,70}$/.test(id) || !Number.isSafeInteger(revision) || revision < 0) return json({ error: 'Invalid entry revision.' }, 400);
+  if (input.workflow !== undefined && input.workflow !== null) {
+    try { data.workflow = workflow.calculate(input.workflow); }
+    catch (error) { return json({ error: error.message }, 400); }
+  }
+  if (revision > 0) {
+    const { results } = await env.DB.prepare('SELECT data FROM tracker_entries WHERE phase = ? AND id = ?').bind(phase, id).all();
+    const previous = results[0] ? JSON.parse(results[0].data) : {};
+    if (previous.workflow && !data.workflow) data.workflow = previous.workflow;
+    if (!Object.hasOwn(input, 'clientContact')) data.clientContact = previous.clientContact ?? '';
+    if (previous.workflow?.baseline) {
+      const snapshot = flow => JSON.stringify([flow.start, flow.workdays, flow.holidays, flow.stages.map(stage => [stage.mode,stage.plannedStart,stage.plannedEnd,stage.plannedDays])]);
+      data.workflow.baseline = previous.workflow.baseline;
+      data.workflow.planChanges = previous.workflow.planChanges ?? [];
+      if (snapshot(previous.workflow) !== snapshot(data.workflow)) {
+        const reason = clean('planReason');
+        if (!reason || reason.length > 500) return json({ error: 'Enter a reason to change this approved plan.' }, 400);
+        data.workflow.planChanges = [...data.workflow.planChanges, { date:new Date().toISOString(), reason }].slice(-100);
+      }
+    }
+  }
+  if (data.workflow && env.TRACKER_HAS_EVIDENCE) {
+    for (const [index, category, label] of [[0, 'template', 'template'], [6, 'confirmation', 'client confirmation']]) {
+      if (data.workflow.stages[index].status === 'Completed' && !await env.TRACKER_HAS_EVIDENCE(phase, id, category)) {
+        return json({ error: 'Save the item and attach its ' + label + ' under Files before completing ' + stageNames[index] + '.' }, 400);
+      }
+    }
+  }
+  if (input.approvePlan === true && data.workflow && !data.workflow.baseline) {
+    if (!data.workflow.stages.every(stage => stage.plannedEnd || stage.status === 'Not Required')) return json({ error: 'Plan every stage before saving the baseline.' }, 400);
+    data.workflow.baseline = { date:new Date().toISOString(), start:data.workflow.start, workdays:data.workflow.workdays,
+      holidays:data.workflow.holidays, stages:data.workflow.stages.map(({plannedStart,plannedEnd,plannedDays}) => ({plannedStart,plannedEnd,plannedDays})) };
+  }
   const updated = new Date().toISOString();
   const payload = JSON.stringify(data);
   const result = revision === 0
@@ -169,6 +315,7 @@ main{margin-top:-35px!important;padding-bottom:45px}.panel{background:white;bord
 .metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:17px 0}.metric{padding:15px 18px;min-height:104px}.metric span{font-size:.875rem;color:var(--muted)}.metric strong{display:block;font-size:1.9rem;letter-spacing:-.04em;margin:4px 0}.metric .sub{font-size:.8rem}.metric.alert strong{color:#963c32}
 .workspace{overflow:hidden}.heading,.filters{padding:16px 18px;display:flex;justify-content:space-between;gap:12px;align-items:center;flex-wrap:wrap}.heading h2{font-size:1.25rem;margin:0 0 3px}.heading p{font-size:.875rem;margin:0;color:var(--muted)}.actions{display:flex;gap:8px;flex-wrap:wrap}.btn{border:1px solid #cbdcd1;background:white;border-radius:8px;padding:8px 12px;color:var(--ink);font-size:.875rem;font-weight:700}.primary{background:#0e674c;color:white;border-color:#0e674c}.filters{border-top:1px solid var(--line);justify-content:flex-start;padding-block:12px}.filters input{flex:1;min-width:190px}.filters select{max-width:245px}input,select,textarea{color:var(--ink);background:white;border:1px solid #bfcfc5;border-radius:8px;padding:8px 10px;min-width:0}.filters input,.filters select{font-size:.875rem}.filters select,form select{appearance:none;padding-right:30px;background-image:linear-gradient(45deg,transparent 50%,#526b60 50%),linear-gradient(135deg,#526b60 50%,transparent 50%);background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;background-size:5px 5px;background-repeat:no-repeat}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:965px;text-align:left}th{background:#edf4ef;color:#39564b;font-weight:700}td,th{font-size:.875rem;padding:12px 11px;border-bottom:1px solid var(--line)}td:first-child,th:first-child{padding-left:18px}td:last-child,th:last-child{padding-right:18px}td small{display:block;color:var(--muted);margin-top:4px}.record{font-weight:700}.pill{display:inline-block;font-size:.875rem;background:#eef2ef;padding:4px 8px;border-radius:6px;white-space:nowrap}.pill.done{background:#dff4e6;color:#166544}.pill.blocked{background:#fce9e6;color:#963c32}.pill.active{background:#e8f0fc;color:#224c85}.pill.ready{background:#fbf0d3;color:#755011}.overdue{color:#963c32;font-weight:700}.message.saved{color:var(--green)}.message{margin:12px 18px;color:#963c32}.empty{text-align:center;padding:34px 16px;color:var(--muted)}footer{padding:14px 18px;color:var(--muted);font-size:.875rem}
 dialog{width:min(620px,calc(100% - 28px));padding:0;border:1px solid var(--line);border-radius:15px;color:var(--ink);box-shadow:0 20px 60px #102f2550;max-height:90vh}dialog::backdrop{background:#102f2590}form{padding:22px}form h2{margin:0 0 5px}form p{margin:0 0 15px;color:var(--muted)}.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}.counts{grid-column:1/-1;display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.wide{grid-column:1/-1}label{display:grid;gap:5px;font-size:.875rem;font-weight:650}form .actions{justify-content:flex-end;margin-top:18px}textarea{resize:vertical}#form-error{color:#963c32;margin:10px 0 0}
+[hidden]{display:none!important}.stage-editor{margin:10px 0}.stage-result,.plan-message{font-size:.875rem;margin:8px 0 0!important}.plan-message{color:#963c32}.workdays,.stage-strip{display:flex;flex-wrap:wrap;gap:5px}.workday{display:flex;gap:3px;align-items:center;padding:4px 8px;border:1px solid var(--line);border-radius:7px}.stage-strip{margin-top:6px}.stage-cell{display:inline-grid;place-items:center;font-size:.8rem;min-width:23px;height:22px;border-radius:4px;background:#edf1ef}.stage-cell.active{background:#e8f0fc;color:#224c85}.stage-cell.done{background:#dff4e6;color:#166544}.stage-cell.blocked{background:#fce9e6;color:#963c32}.stage-cell.ready{background:#fbf0d3;color:#755011}details.workflow{padding:10px 0}details.workflow summary{font-weight:750;cursor:pointer}details.workflow .fields{margin-top:9px}
 fieldset{min-width:0;border:1px solid var(--line);border-radius:8px;padding:10px 12px 12px;margin:0}
 legend{font-weight:750;padding-inline:5px}.history-entry{display:grid;grid-template-columns:minmax(125px,1fr) minmax(120px,2fr) auto;gap:8px;align-items:start;margin-bottom:10px}
 .history-entry button{margin-top:23px}.journey{min-width:175px}.journey small{white-space:nowrap}.date-late{color:#963c32!important}.table-wrap table{min-width:1160px}
@@ -193,16 +340,24 @@ legend{font-weight:750;padding-inline:5px}.history-entry{display:grid;grid-templ
 <dialog id="editor"><form id="form"><h2 id="editor-title"></h2><p id="editor-phase"></p><div class="fields">
 <label class="wide">${opening ? 'Opening balance item' : 'Data object'}<input name="name" required maxlength="120"></label>
 <label>Module<select name="module" required></select></label><label>Organization<select name="scope" required></select></label>
-<label>Owner<input name="owner" maxlength="100"></label><label>Due date<input name="due" type="date"></label>
+<label>Owner<input name="owner" maxlength="100"></label><label>Client contact<input name="clientContact" maxlength="150"></label><label>Due date<input name="due" type="date"></label>
 <label class="wide">Status<select name="status" required></select></label>
 <div class="counts"><label>Planned<input name="planned" type="number" min="0" max="1000000000"></label><label>Loaded<input name="loaded" type="number" min="0" max="1000000000"></label><label>Validated<input name="validated" type="number" min="0" max="1000000000"></label></div>
+<details class="wide workflow" id="workflow-box"><summary>Seven-stage plan and progress</summary>
+<div class="fields"><label>Item start date<input id="item-start" type="date"></label><label>Holidays<textarea id="working-holidays" rows="2" placeholder="YYYY-MM-DD, one per line"></textarea></label>
+<div class="wide"><strong>Working days</strong><div class="workdays" id="workdays"></div></div></div>
+<div id="stage-plan"></div><div class="fields"><label class="workday" id="approve-plan-label"><input type="checkbox" id="approve-plan">Save this plan as the baseline</label>
+<label class="wide" id="plan-reason-label" hidden>Reason for a plan change<input maxlength="500" id="plan-reason"></label></div>
+<p id="baseline-summary" class="stage-result"></p><p id="stage-plan-message" class="plan-message" role="status"></p></details>
 <fieldset class="wide"><legend>File milestones</legend><div id="milestone-fields" class="fields"></div></fieldset>
-<fieldset class="wide"><legend>Amendments</legend><div id="amendments-entries"></div><button type="button" class="btn" id="amendments-add">+ Add amendment</button></fieldset>
-<fieldset class="wide"><legend>Revisions</legend><div id="revisions-entries"></div><button type="button" class="btn" id="revisions-add">+ Add revision</button></fieldset>
+<fieldset class="wide"><legend>Received-file revisions · Stage 3</legend><div id="amendments-entries"></div><button type="button" class="btn" id="amendments-add">+ Add received-file revision</button></fieldset>
+<fieldset class="wide"><legend>Post-upload revisions · Stage 6</legend><div id="revisions-entries"></div><button type="button" class="btn" id="revisions-add">+ Add post-upload revision</button></fieldset>
+<label class="wide">At-risk revision threshold<input name="revisionThreshold" type="number" min="0" max="200"></label>
 <label class="wide">Notes, blockers or sign-off reference<textarea name="notes" rows="3" maxlength="2000"></textarea></label>
 </div><p id="form-error" role="alert"></p><div class="actions"><button type="button" id="cancel" class="btn">Cancel</button><button id="save" class="btn primary">Save changes</button></div></form></dialog>
 <script>
-const options = ${JSON.stringify({ modules, scopes: project?.scopes ?? scopes, statuses, blank, phaseNames, milestoneLabels: labels, historyLabels, kind, projectId: project?.id ?? '', projectSlug: project ? project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project' : 'kandetiya' }).replaceAll('<', '\\u003c')};
+const options = ${JSON.stringify({ modules, scopes: project?.scopes ?? scopes, statuses, blank, phaseNames, milestoneLabels: labels, historyLabels, stageNames, stageStatuses, kind, projectId: project?.id ?? '', projectSlug: project ? project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'project' : 'kandetiya' }).replaceAll('<', '\\u003c')};
+const workflow = (${stageTools.toString()})(options.stageNames,options.stageStatuses);
 const el = id => document.getElementById(id);
 const form = el('form');
 const editor = el('editor');
@@ -236,7 +391,7 @@ function addHistory(key, entry = {date:'',details:''}) {
   const container = el(key + '-entries');
   if (container.children.length >= 100) return;
   const row = node('div','','history-entry');
-  const dateLabel = node('label','Date');
+  const dateLabel = node('label','Date raised');
   const date = node('input','');
   date.type = 'date';
   date.value = entry.date;
@@ -249,6 +404,15 @@ function addHistory(key, entry = {date:'',details:''}) {
   details.rows = 2;
   details.value = entry.details;
   detailsLabel.append(details);
+  const extra = node('div','','fields wide');
+  for (const [key, label, type] of [['raisedBy','Raised by','text'],['plannedDays','Planned working days','number'],['resolved','Date resolved','date']]) {
+    const field = stageField(label,type);
+    field.input.dataset.revisionField = key;
+    field.input.value = entry[key] ?? '';
+    if (type === 'text') field.input.maxLength = 100;
+    if (type === 'number') { field.input.min = 1; field.input.max = 366; }
+    extra.append(field.label);
+  }
   const remove = node('button','Remove','btn');
   remove.type = 'button';
   remove.onclick = () => {
@@ -256,7 +420,7 @@ function addHistory(key, entry = {date:'',details:''}) {
     el(key + '-add').disabled = false;
     el(key + '-add').focus();
   };
-  row.append(dateLabel,detailsLabel,remove);
+  row.append(dateLabel,detailsLabel,remove,extra);
   container.append(row);
   el(key + '-add').disabled = container.children.length >= 100;
   if (!entry.date) date.focus();
@@ -314,11 +478,102 @@ function node(tag,text,className) {
   if (className) item.className = className;
   return item;
 }
+const planner = el('stage-plan');
+const stageRows = [];
+const weekdays = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+for (const [index, day] of weekdays.entries()) {
+  const label = node('label',day,'workday');
+  const box = node('input','');
+  box.type = 'checkbox';
+  box.value = index;
+  label.prepend(box);
+  el('workdays').append(label);
+}
+function stageField(labelText, type, values) {
+  const label = node('label',labelText);
+  const input = node(type === 'select' ? 'select' : 'input','');
+  if (type === 'select') for (const value of values) input.add(new Option(Array.isArray(value) ? value[1] : value, Array.isArray(value) ? value[0] : value));
+  else input.type = type;
+  label.append(input);
+  return { label,input };
+}
+for (const [index, name] of options.stageNames.entries()) {
+  const row = node('fieldset','','stage-editor');
+  row.append(node('legend', (index+1) + '. ' + name));
+  const fields = {
+    status:stageField('Status','select',options.stageStatuses.filter(value => value !== 'Not Required' || [2,5].includes(index))),
+    mode:stageField('Plan by','select',[['days','Working days'],['end','Planned end date']]),
+    plannedDays:stageField('Planned days','number'),
+    plannedEnd:stageField('Planned end date','date'),
+    actualStart:stageField('Actual start','date'),
+    actualEnd:stageField('Actual completion','date'),
+    notes:stageField('Remarks','text')
+  };
+  fields.plannedDays.input.min = 1;
+  fields.plannedDays.input.max = 366;
+  fields.notes.input.maxLength = 1000;
+  fields.notes.label.className = 'wide';
+  const grid = node('div','','fields');
+  for (const field of Object.values(fields)) grid.append(field.label);
+  const result = node('p','','stage-result');
+  row.append(grid,result);
+  planner.append(row);
+  stageRows.push({ fields,result });
+}
+function workflowInput() {
+  const holidays = el('working-holidays').value.split(/[\s,]+/).filter(Boolean);
+  const workdays = Array.from(el('workdays').querySelectorAll(':checked'), box => Number(box.value));
+  return { start:el('item-start').value, workdays, holidays, stages:stageRows.map(row =>
+    Object.fromEntries(Object.entries(row.fields).map(([key, field]) => [key, field.input.value]))) };
+}
+function refreshPlan() {
+  for (const row of stageRows) {
+    row.fields.plannedDays.label.hidden = row.fields.mode.input.value !== 'days';
+    row.fields.plannedEnd.label.hidden = row.fields.mode.input.value !== 'end';
+    row.result.textContent = '';
+  }
+  try {
+    const plan = workflow.calculate(workflowInput());
+    el('stage-plan-message').textContent = '';
+    plan.stages.forEach((stage,index) => {
+      const parts = [];
+      if (stage.plannedEnd) parts.push('Plan ' + stage.plannedStart + ' to ' + stage.plannedEnd + ' · ' + stage.plannedDays + ' working days');
+      if (stage.actualDays !== null) parts.push(stage.actualDays + ' actual working days');
+      if (stage.elapsedDays !== null) parts.push(stage.elapsedDays + ' working days elapsed');
+      if (stage.remainingDays !== null) parts.push(stage.remainingDays + ' working days remaining');
+      if (stage.variance !== null) parts.push('Variance ' + (stage.variance > 0 ? '+' : '') + stage.variance + ' days');
+      const baseline = editing?.workflow?.baseline?.stages?.[index];
+      if (baseline?.plannedEnd) parts.push('Baseline due ' + baseline.plannedEnd);
+      stageRows[index].result.textContent = parts.join(' · ');
+    });
+    return plan;
+  } catch (error) {
+    el('stage-plan-message').textContent = error.message;
+    return null;
+  }
+}
+el('workflow-box').addEventListener('input',refreshPlan);
+function openWorkflow(item) {
+  const flow = item.workflow;
+  el('item-start').value = flow?.start ?? '';
+  el('working-holidays').value = (flow?.holidays ?? []).join('\n');
+  for (const box of el('workdays').querySelectorAll('input')) box.checked = (flow?.workdays ?? [1,2,3,4,5]).includes(Number(box.value));
+  const values = flow?.stages ?? workflow.blank();
+  for (const [index, row] of stageRows.entries()) for (const [key, field] of Object.entries(row.fields)) field.input.value = values[index][key] ?? '';
+  el('approve-plan').checked = false;
+  el('approve-plan-label').hidden = Boolean(flow?.baseline);
+  el('plan-reason-label').hidden = !flow?.baseline;
+  el('plan-reason').value = '';
+  el('baseline-summary').textContent = flow?.baseline ? 'Baseline saved ' + flow.baseline.date.slice(0,10) +
+    (flow.planChanges?.length ? ' · Last plan change: ' + flow.planChanges.at(-1).reason : '') : '';
+  refreshPlan();
+}
+
 function render() {
   const today = localToday();
-  const overdue = item => item.due && item.due < today && item.status !== 'Signed off';
+  const overdue = item => workflow.summary(item.workflow,today).overdue || (item.due && item.due < today && item.status !== 'Signed off');
   const receiptOverdue = item => item.milestones.expectedReceipt && item.milestones.expectedReceipt < today && !item.milestones.actualReceipt;
-  const signed = entries.filter(item => item.status === 'Signed off').length;
+  const signed = entries.filter(item => item.workflow ? workflow.summary(item.workflow,today).complete : item.status === 'Signed off').length;
   el('total').textContent = loaded ? entries.length : '—';
   el('signed').textContent = loaded ? signed : '—';
   el('blocked').textContent = loaded ? entries.filter(item => item.status === 'Blocked').length : '—';
@@ -350,6 +605,22 @@ function render() {
     if (overdue(item)) due.className = 'overdue';
     const journey = row.insertCell();
     journey.className = 'journey';
+    if (item.workflow) {
+      const info = workflow.summary(item.workflow,today);
+      journey.append(node('div',info.current + ' · ' + info.percent + '%'));
+      const strip = node('div','','stage-strip');
+      for (const [index, stage] of item.workflow.stages.entries()) {
+        const done = ['Completed','Not Required'].includes(stage.status);
+        const color = done ? 'done' : stage.plannedEnd && stage.plannedEnd < today ? 'blocked' :
+          stage.status === 'On Hold' ? 'ready' : stage.status === 'In Progress' ? 'active' : '';
+        const badge = node('span', String(index+1), 'stage-cell ' + color);
+        const detail = [options.stageNames[index], stage.status, stage.plannedEnd ? 'Plan due ' + stage.plannedEnd : '', stage.actualEnd ? 'Completed ' + stage.actualEnd : ''].filter(Boolean).join(' · ');
+        badge.title = detail;
+        badge.setAttribute('aria-label',detail);
+        strip.append(badge);
+      }
+      journey.append(strip);
+    }
     const m = item.milestones;
     const next = [
       [m.confirmed, 'Confirmed'],
@@ -358,10 +629,13 @@ function render() {
       [m.actualReceipt, 'Received'],
       [m.templateShared, 'Template shared']
     ].find(([date]) => date);
-    journey.append(node('div', next ? next[1] + ' · ' + next[0] : '—'));
+    if (!item.workflow || next) journey.append(node('div', next ? next[1] + ' · ' + next[0] : '—'));
     if (m.expectedReceipt && !m.actualReceipt) journey.append(node('small','Receipt due ' + m.expectedReceipt,receiptOverdue(item) ? 'date-late' : ''));
     if (item.amendments.length || item.revisions.length) {
-      journey.append(node('small', item.amendments.length + ' amendments / ' + item.revisions.length + ' revisions'));
+      const total = item.amendments.length + item.revisions.length;
+      journey.append(node('small', 'Stage 3: ' + item.amendments.length + ' · Stage 6: ' + item.revisions.length + ' · Total: ' + total,
+        total > item.revisionThreshold ? 'date-late' : ''));
+      if (total > item.revisionThreshold) journey.append(node('small','Revision threshold exceeded','date-late'));
     }
     row.insertCell().textContent = ['planned','loaded','validated'].map(key => item[key]?.toLocaleString('en-LK') ?? '—').join(' / ');
     const button = node('button','Edit','btn');
@@ -392,6 +666,8 @@ function openEditor(item) {
   el('editor-title').textContent = item.id ? 'Edit data object' : 'Add data object';
   el('editor-phase').textContent = options.phaseNames[phase] + ' phase' + (item.updated ? ' · Updated ' + new Date(item.updated).toLocaleString('en-LK',{timeZone:'Asia/Colombo'}) : '');
   el('form-error').textContent = '';
+  el('workflow-box').open = Boolean(item.workflow);
+  openWorkflow(item);
   editor.showModal();
 }
 form.onsubmit = async event => {
@@ -406,8 +682,19 @@ form.onsubmit = async event => {
   for (const key of Object.keys(options.historyLabels)) {
     input[key] = Array.from(el(key + '-entries').children, row => ({
       date: row.querySelector('input').value,
-      details: row.querySelector('textarea').value
+      details: row.querySelector('textarea').value,
+      ...Object.fromEntries(Array.from(row.querySelectorAll('[data-revision-field]'), input => [input.dataset.revisionField,input.value]))
     }));
+  }
+  if (editing.workflow || el('workflow-box').open) {
+    if (!refreshPlan()) {
+      el('workflow-box').open = true;
+      el('form-error').textContent = el('stage-plan-message').textContent;
+      return;
+    }
+    input.workflow = workflowInput();
+    input.approvePlan = el('approve-plan').checked;
+    input.planReason = el('plan-reason').value;
   }
   input.id = editing.id;
   input.revision = editing.revision;
@@ -429,11 +716,13 @@ form.onsubmit = async event => {
   }
 };
 el('export').onclick = () => {
-  const headings = ['Phase','Data object','Module','Organization','Owner','Status','Due date','Planned','Loaded','Validated',...Object.values(options.milestoneLabels).map(label => label + ' date'),'Amendments','Revisions','Notes','Updated UTC'];
-  const rows = filtered.map(item => [options.phaseNames[phase],item.name,item.module,item.scope,item.owner,item.status,item.due,item.planned,item.loaded,item.validated,
+  const headings = ['Phase','Data object','Module','Organization','Owner','Client contact','Status','Due date','Planned','Loaded','Validated',...Object.values(options.milestoneLabels).map(label => label + ' date'),'Amendments','Revisions','Notes','Updated UTC','Current stage','Completion %',
+    ...options.stageNames.flatMap(name => ['Status','Planned start','Planned end','Working days','Actual start','Actual completion','Actual working days','Variance'].map(field => name + ' ' + field))];
+  const rows = filtered.map(item => [options.phaseNames[phase],item.name,item.module,item.scope,item.owner,item.clientContact,item.status,item.due,item.planned,item.loaded,item.validated,
     ...Object.keys(options.milestoneLabels).map(key => item.milestones[key]),
-    ...Object.keys(options.historyLabels).map(key => item[key].map(entry => entry.date + ' · ' + entry.details).join('\n')),
-    item.notes,item.updated]);
+    ...Object.keys(options.historyLabels).map(key => item[key].map(entry => entry.date + ' · ' + entry.details + (entry.raisedBy ? ' · ' + entry.raisedBy : '') + (entry.plannedDays ? ' · Plan ' + entry.plannedDays + ' working days' : '') + (entry.resolved ? ' · Resolved ' + entry.resolved : '')).join('\n')),
+    item.notes,item.updated,workflow.summary(item.workflow).current,workflow.summary(item.workflow).percent,
+    ...(item.workflow?.stages ?? workflow.blank()).flatMap(stage => [stage.status,stage.plannedStart,stage.plannedEnd,stage.plannedDays,stage.actualStart,stage.actualEnd,stage.actualDays,stage.variance])]);
   const escapeCell = value => {
     let text = String(value ?? '');
     if (/^\s*[=+\-@]|^[\t\r\n]/.test(text)) text = "'" + text;
