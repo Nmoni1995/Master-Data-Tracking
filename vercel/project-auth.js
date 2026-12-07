@@ -1,4 +1,4 @@
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 
 export const privateHeaders = {
   'Cache-Control': 'private, no-store',
@@ -18,8 +18,9 @@ export function emailAddress(input) {
 export function authConfig(env = process.env) {
   const admin = emailAddress(env.TRACKER_ADMIN_EMAIL);
   const origin = env.VERCEL_PROJECT_PRODUCTION_URL ? 'https://' + env.VERCEL_PROJECT_PRODUCTION_URL : '';
-  if (!admin || !origin || !env.RESEND_API_KEY || !env.TRACKER_FROM_EMAIL) return null;
-  return { admin, origin, key: env.RESEND_API_KEY, sender: env.TRACKER_FROM_EMAIL };
+  const ownerCode = env.TRACKER_OWNER_CODE;
+  if (!admin || !origin || !ownerCode || ownerCode.length < 24) return null;
+  return { admin, origin, ownerCode };
 }
 function sessionToken(request) {
   const value = request.headers.get('cookie')?.split(';').map(item => item.trim())
@@ -32,35 +33,22 @@ export async function viewer(sql, request) {
   const [session] = await sql`SELECT email FROM tracker_sessions WHERE digest = ${digest(value)} AND expires_at > NOW()`;
   return session?.email ?? '';
 }
-export async function requestLink(sql, config, email) {
-  const [invite] = await sql`SELECT 1 FROM tracker_project_members WHERE email = ${email} LIMIT 1`;
-  if (!invite && email !== config.admin) return;
+export async function createInviteLink(sql, config, email) {
   const value = token();
-  const [issued] = await sql`
+  await sql`
     INSERT INTO tracker_login_links (digest, email, expires_at)
-    SELECT ${digest(value)}, ${email}, NOW() + INTERVAL '15 minutes'
-    WHERE NOT EXISTS (
-      SELECT 1 FROM tracker_login_links WHERE email = ${email} AND created_at > NOW() - INTERVAL '2 minutes'
-    )
-    RETURNING digest`;
-  if (!issued) return;
-  const link = config.origin + '/api/projects?action=verify&token=' + value;
-  try {
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + config.key, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        from: config.sender,
-        to: [email],
-        subject: 'Sign in to Master Data Tracker',
-        text: 'Open this link to sign in. It expires in 15 minutes.\n\n' + link
-      })
-    });
-    if (!response.ok) throw new Error('Email delivery failed.');
-  } catch (error) {
-    await sql`DELETE FROM tracker_login_links WHERE digest = ${digest(value)}`;
-    throw error;
-  }
+    VALUES (${digest(value)}, ${email}, NOW() + INTERVAL '24 hours')`;
+  return config.origin + '/#invite=' + value;
+}
+export async function signInOwner(sql, config, code) {
+  if (typeof code !== 'string' || !timingSafeEqual(
+    Buffer.from(digest(code), 'hex'), Buffer.from(digest(config.ownerCode), 'hex')
+  )) return null;
+  const session = token();
+  await sql`
+    INSERT INTO tracker_sessions (digest, email, expires_at)
+    VALUES (${digest(session)}, ${config.admin}, NOW() + INTERVAL '7 days')`;
+  return cookieHeader(session, 604800);
 }
 export async function signIn(sql, value) {
   if (!tokenPattern.test(value ?? '')) return null;
@@ -80,4 +68,3 @@ export async function signOut(sql, request) {
   if (value) await sql`DELETE FROM tracker_sessions WHERE digest = ${digest(value)}`;
   return cookieHeader('', 0);
 }
-export function isLoginToken(value) { return tokenPattern.test(value ?? ''); }

@@ -1,8 +1,8 @@
 import { neon } from '@neondatabase/serverless';
 import { attachmentContext, downloadFile, listFiles, uploadFile } from './project-files.js';
-import { authConfig, emailAddress, isLoginToken, privateHeaders, requestLink, signIn, signOut, viewer } from './project-auth.js';
+import { authConfig, emailAddress, createInviteLink, privateHeaders, signIn, signInOwner, signOut, viewer } from './project-auth.js';
 import { createProject, initializeLegacy, listProjects, projectFor, validId } from './project-store.js';
-import { invalidLinkPage, portalClient, portalPage, verifyPage } from './project-portal.js';
+import { portalClient } from './project-portal.js';
 import { projectClient } from './project-client.js';
 
 export const projectJson = (data, status = 200, headers = {}) => Response.json(data, { status, headers: { ...privateHeaders, ...headers } });
@@ -11,7 +11,7 @@ const script = data => new Response(data, { headers: { ...privateHeaders, 'Conte
 const unavailable = () => projectJson({ error: 'Project sign-in is awaiting server configuration.' }, 503);
 const noMember = () => projectJson({ error: 'Project unavailable.' }, 404);
 const noSession = () => projectJson({ error: 'Sign in to continue.' }, 401);
-const redirect = (path, headers = {}) => new Response(null, { status: 303, headers: { ...privateHeaders, ...headers, Location: path } });
+
 
 export function projectRuntime() {
   const config = authConfig();
@@ -38,27 +38,14 @@ export async function projectRoutes(request) {
     if (!runtime) return unavailable();
     const { sql, config } = runtime;
     if (method === 'POST' && request.headers.get('origin') !== url.origin) return projectJson({ error: 'Request rejected.' }, 403);
-    if (action === 'verify') {
-      if (method === 'GET') {
-        const token = url.searchParams.get('token');
-        return isLoginToken(token) ? projectHtml(verifyPage(token)) : projectHtml(invalidLinkPage(), 400);
-      }
-      if (method === 'POST') {
-        const form = await request.formData();
-        const cookie = await signIn(sql, form.get('token'));
-        return cookie ? redirect('/', { 'Set-Cookie': cookie }) : projectHtml(invalidLinkPage(), 400);
-      }
-    }
-    if (action === 'login' && method === 'POST') {
+    if (method === 'POST' && (action === 'verify' || action === 'owner')) {
       const body = await jsonBody(request);
-      const email = emailAddress(body?.email);
-      if (email) {
-        try { await requestLink(sql, config, email); }
-        catch { console.error('Tracker sign-in email delivery failed.'); }
-      }
-      return projectJson({ ok: true });
+      const cookie = action === 'verify'
+        ? await signIn(sql, body?.token)
+        : await signInOwner(sql, config, body?.code);
+      const message = action === 'verify' ? 'This invite link is invalid, expired or already used.' : 'The owner code did not match.';
+      return cookie ? projectJson({ ok: true }, 200, { 'Set-Cookie': cookie }) : projectJson({ error: message }, 401);
     }
-
     const email = await viewer(sql, request);
     if (!email) return noSession();
     if (action === 'logout' && method === 'POST') return projectJson({ ok: true }, 200, { 'Set-Cookie': await signOut(sql, request) });
@@ -82,12 +69,8 @@ export async function projectRoutes(request) {
       await sql`
         INSERT INTO tracker_project_members (project_id, email, role)
         VALUES (${project.id}, ${invitee}, 'member') ON CONFLICT DO NOTHING`;
-      try {
-        await requestLink(sql, config, invitee);
-        return projectJson({ message: 'Access granted. The teammate can sign in with their email address.' });
-      } catch {
-        return projectJson({ message: 'Access granted, but the invitation email could not be sent. The teammate can request a sign-in link from the homepage.' });
-      }
+      const link = await createInviteLink(sql, config, invitee);
+      return projectJson({ link }, 201);
     }
     if (action === 'files') {
       const context = attachmentContext(url);

@@ -82,19 +82,27 @@ async function showInvites() {
   action.type = 'button';
   document.querySelector('.heading .actions').prepend(action);
   const panel = make('dialog');
-  panel.innerHTML = '<form><h2>Invite teammate</h2><p>Invited teammates can view and edit this project.</p><label>Email address<input name="email" type="email" required maxlength="254"></label><p role="status"></p><div class="actions"><button type="button" class="btn">Close</button><button class="btn primary">Invite</button></div></form>';
+  panel.innerHTML = '<form><h2>Invite teammate</h2><p>Invited teammates can view and edit this project.</p><label>Email address<input name="email" type="email" required maxlength="254"></label><label id="invite-result" hidden>One-time invite link<input name="link" readonly></label><p role="status"></p><div class="actions"><button type="button" class="btn">Close</button><button class="btn primary">Create invite link</button></div></form>';
   document.body.append(panel);
   const invite = panel.querySelector('form');
   const message = invite.querySelector('[role=status]');
-  action.onclick = () => { invite.reset(); message.textContent = ''; panel.showModal(); };
+  const resultField = invite.querySelector('#invite-result');
+  const linkField = invite.elements.link;
+  linkField.onclick = () => linkField.select();
+  action.onclick = () => { invite.reset(); resultField.hidden = true; message.textContent = ''; panel.showModal(); };
   invite.querySelector('button[type=button]').onclick = () => panel.close();
   invite.onsubmit = async event => {
     event.preventDefault();
     const button = invite.querySelector('.primary');
     button.disabled = true;
+    resultField.hidden = true;
     try {
       const result = await jsonCall('invite', '', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Object.fromEntries(new FormData(invite))) });
-      message.textContent = result.message;
+      linkField.value = result.link;
+      resultField.hidden = false;
+      linkField.focus();
+      linkField.select();
+      message.textContent = 'Copy and share this link privately. It expires in 24 hours and can be used once.';
     } catch (error) { message.textContent = error.message; }
     finally { button.disabled = false; }
   };

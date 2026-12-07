@@ -13,15 +13,12 @@ export function portalPage(authenticated) {
     <section><h2>Create a project</h2><form id="create"><label>Project name<input name="name" maxlength="120" required></label>
     <label>Organizations <small>Enter one plant, company code or organization per line.</small><textarea name="scopes" rows="3" maxlength="1600"></textarea></label>
     <button>Create project</button></form></section>` : `
-    <section><h1>Sign in</h1><p>Use an email address that has been invited to a project.</p>
-    <form id="login"><label>Email address<input type="email" name="email" autocomplete="email" maxlength="254" required></label><button>Send sign-in link</button></form></section>`;
+    <section id="sign-in"><h1>Sign in</h1><p>Open the one-time link shared by your project owner.</p>
+    <form id="invite-sign-in" hidden><button>Accept invitation and sign in</button></form>
+    <details id="owner-sign-in"><summary>Project owner access</summary>
+    <form id="owner"><label>Owner access code<input type="password" name="code" maxlength="250" autocomplete="current-password" required></label><button>Sign in</button></form>
+    </details></section>`;
   return shell(body + '<p id="notice" role="status"></p><script type="module" src="/api/projects?action=portal-client"></script>');
-}
-export function verifyPage(value) {
-  return shell('<section><h1>Confirm sign-in</h1><form method="post" action="/api/projects?action=verify"><input type="hidden" name="token" value="' + value + '"><button>Sign in to Master Data Tracker</button></form></section>');
-}
-export function invalidLinkPage() {
-  return shell('<section><h1>Sign-in link expired</h1><p>Request a new link to continue.</p><a href="/">Return to sign-in</a></section>');
 }
 function shell(content) {
   return '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Master Data Tracker</title><style>' + css + '</style><header><div><strong>Master Data Tracker</strong></div></header><main>' + content + '</main></html>';
@@ -49,15 +46,29 @@ async function loadProjects() {
   }
   if (!projects.length) list.append('No projects assigned yet.');
 }
-const login = document.querySelector('#login');
-if (login) login.onsubmit = async event => {
+const invite = document.querySelector('#invite-sign-in');
+const value = new URLSearchParams(location.hash.slice(1)).get('invite');
+if (invite && value) {
+  invite.hidden = false;
+  document.querySelector('#owner-sign-in').hidden = true;
+  history.replaceState(null, '', location.pathname + location.search);
+}
+if (invite) invite.onsubmit = async event => {
   event.preventDefault();
-  login.querySelector('button').disabled = true;
-  try {
-    await call('login', Object.fromEntries(new FormData(login)));
-    notice.textContent = 'If your email is invited, a sign-in link will arrive shortly.';
-  } catch (error) { notice.textContent = error.message; }
-  finally { login.querySelector('button').disabled = false; }
+  const button = invite.querySelector('button');
+  button.disabled = true;
+  try { await call('verify', { token:value }); location.replace('/'); }
+  catch (error) { notice.textContent = error.message; }
+  finally { button.disabled = false; }
+};
+const owner = document.querySelector('#owner');
+if (owner) owner.onsubmit = async event => {
+  event.preventDefault();
+  const button = owner.querySelector('button');
+  button.disabled = true;
+  try { await call('owner', Object.fromEntries(new FormData(owner))); location.replace('/'); }
+  catch (error) { notice.textContent = error.message; }
+  finally { button.disabled = false; }
 };
 const create = document.querySelector('#create');
 if (create) create.onsubmit = async event => {
