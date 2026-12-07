@@ -77,19 +77,56 @@ form.onsubmit = async event => {
 async function showInvites() {
   const info = await jsonCall('access');
   if (info.role !== 'owner') return;
-  const action = make('button', 'Invite teammate');
+  const action = make('button', 'Users');
   action.className = 'btn';
   action.type = 'button';
   document.querySelector('.heading .actions').prepend(action);
   const panel = make('dialog');
-  panel.innerHTML = '<form><h2>Invite teammate</h2><p>Invited teammates can view and edit this project.</p><label>Email address<input name="email" type="email" required maxlength="254"></label><label id="invite-result" hidden>One-time invite link<input name="link" readonly></label><p role="status"></p><div class="actions"><button type="button" class="btn">Close</button><button class="btn primary">Create invite link</button></div></form>';
+  panel.innerHTML = '<form><h2>Users</h2><p>Invited teammates can view and edit this project.</p><ul id="project-user-list" aria-label="Project users"></ul><label>Email address<input name="email" type="email" required maxlength="254"></label><label id="invite-result" hidden>One-time invite link<input name="link" readonly></label><p role="status"></p><div class="actions"><button type="button" class="btn">Close</button><button class="btn primary">Create invite link</button></div></form>';
   document.body.append(panel);
   const invite = panel.querySelector('form');
   const message = invite.querySelector('[role=status]');
   const resultField = invite.querySelector('#invite-result');
   const linkField = invite.elements.link;
   linkField.onclick = () => linkField.select();
-  action.onclick = () => { invite.reset(); resultField.hidden = true; message.textContent = ''; panel.showModal(); };
+  const users = panel.querySelector('#project-user-list');
+  function revealLink(result) {
+    linkField.value = result.link;
+    resultField.hidden = false;
+    linkField.focus();
+    linkField.select();
+    message.textContent = 'Share this link privately. It expires in 24 hours and can be used once.';
+  }
+  async function loadUsers() {
+    const { accounts, canReset } = await jsonCall('users');
+    users.replaceChildren();
+    for (const account of accounts) {
+      const row = make('li', account.email + ' · ' + account.role + ' · ' + account.status + ' ');
+      if (canReset && account.role === 'member' && account.status === 'Active') {
+        const reset = make('button','Create reset link');
+        reset.type = 'button';
+        reset.className = 'btn';
+        reset.onclick = async () => {
+          reset.disabled = true;
+          try {
+            const result = await jsonCall('invite', '', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ email:account.email,reset:true }) });
+            revealLink(result);
+          } catch (error) { message.textContent = error.message; }
+          finally { reset.disabled = false; }
+        };
+        row.append(reset);
+      }
+      users.append(row);
+    }
+  }
+  action.onclick = () => {
+    invite.reset();
+    resultField.hidden = true;
+    message.textContent = '';
+    users.replaceChildren();
+    panel.showModal();
+    loadUsers().catch(error => { message.textContent = error.message; });
+  };
   invite.querySelector('button[type=button]').onclick = () => panel.close();
   invite.onsubmit = async event => {
     event.preventDefault();
@@ -98,11 +135,8 @@ async function showInvites() {
     resultField.hidden = true;
     try {
       const result = await jsonCall('invite', '', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Object.fromEntries(new FormData(invite))) });
-      linkField.value = result.link;
-      resultField.hidden = false;
-      linkField.focus();
-      linkField.select();
-      message.textContent = 'Copy and share this link privately. It expires in 24 hours and can be used once.';
+      revealLink(result);
+      await loadUsers();
     } catch (error) { message.textContent = error.message; }
     finally { button.disabled = false; }
   };

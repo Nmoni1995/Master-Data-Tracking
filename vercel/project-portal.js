@@ -13,8 +13,13 @@ export function portalPage(authenticated) {
     <section><h2>Create a project</h2><form id="create"><label>Project name<input name="name" maxlength="120" required></label>
     <label>Organizations <small>Enter one plant, company code or organization per line.</small><textarea name="scopes" rows="3" maxlength="1600"></textarea></label>
     <button>Create project</button></form></section>` : `
-    <section id="sign-in"><h1>Sign in</h1><p>Open the one-time link shared by your project owner.</p>
-    <form id="invite-sign-in" hidden><button>Accept invitation and sign in</button></form>
+    <section id="sign-in"><h1>Sign in</h1><p>Sign in with your email, or open the one-time link shared by your project owner.</p>
+    <form id="login"><label>Email<input name="email" type="email" autocomplete="username" maxlength="254" required></label><label>Password<input name="password" type="password" autocomplete="current-password" maxlength="256" required></label><button>Sign in</button></form>
+    <form id="invite-sign-in" hidden>
+      <p>Use your temporary password for a new account or password reset. Existing users accepting an invitation use their current password.</p>
+      <label>Temporary or current password<input type="password" name="password" autocomplete="current-password" maxlength="256" required></label>
+      <label>New password <small>Required for new accounts and resets. Use at least 12 characters.</small><input type="password" name="newPassword" autocomplete="new-password" maxlength="256"></label>
+      <button>Accept invitation and sign in</button></form>
     <details id="owner-sign-in"><summary>Project owner access</summary>
     <form id="owner"><label>Owner access code<input type="password" name="code" maxlength="250" autocomplete="current-password" required></label><button>Sign in</button></form>
     </details></section>`;
@@ -51,13 +56,23 @@ const value = new URLSearchParams(location.hash.slice(1)).get('invite');
 if (invite && value) {
   invite.hidden = false;
   document.querySelector('#owner-sign-in').hidden = true;
+  document.querySelector('#login').hidden = true;
   history.replaceState(null, '', location.pathname + location.search);
 }
 if (invite) invite.onsubmit = async event => {
   event.preventDefault();
   const button = invite.querySelector('button');
   button.disabled = true;
-  try { await call('verify', { token:value }); location.replace('/'); }
+  try { await call('verify', { ...Object.fromEntries(new FormData(invite)), token:value }); location.replace('/'); }
+  catch (error) { notice.textContent = error.message; }
+  finally { button.disabled = false; }
+};
+const login = document.querySelector('#login');
+if (login) login.onsubmit = async event => {
+  event.preventDefault();
+  const button = login.querySelector('button');
+  button.disabled = true;
+  try { await call('login', Object.fromEntries(new FormData(login))); location.replace('/'); }
   catch (error) { notice.textContent = error.message; }
   finally { button.disabled = false; }
 };

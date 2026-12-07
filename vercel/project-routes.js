@@ -1,6 +1,6 @@
 import { neon } from '@neondatabase/serverless';
 import { attachmentContext, downloadFile, listFiles, uploadFile } from './project-files.js';
-import { authConfig, emailAddress, createInviteLink, privateHeaders, signIn, signInOwner, signOut, viewer } from './project-auth.js';
+import { authConfig, emailAddress, acceptInvite, createInviteLink, listUsers, privateHeaders, signInOwner, signInPassword, signOut, viewer } from './project-auth.js';
 import { createProject, initializeLegacy, listProjects, projectFor, validId } from './project-store.js';
 import { portalClient } from './project-portal.js';
 import { projectClient } from './project-client.js';
@@ -38,12 +38,16 @@ export async function projectRoutes(request) {
     if (!runtime) return unavailable();
     const { sql, config } = runtime;
     if (method === 'POST' && request.headers.get('origin') !== url.origin) return projectJson({ error: 'Request rejected.' }, 403);
-    if (method === 'POST' && (action === 'verify' || action === 'owner')) {
+    if (method === 'POST' && ['verify', 'owner', 'login'].includes(action)) {
       const body = await jsonBody(request);
-      const cookie = action === 'verify'
-        ? await signIn(sql, body?.token)
-        : await signInOwner(sql, config, body?.code);
-      const message = action === 'verify' ? 'This invite link is invalid, expired or already used.' : 'The owner code did not match.';
+      if (action === 'verify') {
+        const result = await acceptInvite(sql, config, body);
+        return result.cookie ? projectJson({ ok: true }, 200, { 'Set-Cookie': result.cookie }) : projectJson({ error: result.error }, 401);
+      }
+      const email = emailAddress(body?.email);
+      const cookie = action === 'owner' ? await signInOwner(sql, config, body?.code) :
+        email && await signInPassword(sql, email, body?.password);
+      const message = action === 'owner' ? 'The owner code did not match.' : 'Email or password incorrect, or too many attempts.';
       return cookie ? projectJson({ ok: true }, 200, { 'Set-Cookie': cookie }) : projectJson({ error: message }, 401);
     }
     const email = await viewer(sql, request);
@@ -61,15 +65,24 @@ export async function projectRoutes(request) {
     const project = await projectFor(sql, url.searchParams.get('project'), email);
     if (!project) return noMember();
     if (action === 'access' && method === 'GET') return projectJson({ role: project.role });
+    if (action === 'users' && method === 'GET') {
+      if (project.role !== 'owner') return projectJson({ error: 'Only project owners can view this list.' }, 403);
+      return projectJson({ accounts: await listUsers(sql, project.id), canReset: email === config.admin });
+    }
     if (action === 'invite' && method === 'POST') {
       if (project.role !== 'owner') return projectJson({ error: 'Only project owners can invite teammates.' }, 403);
       const body = await jsonBody(request);
       const invitee = emailAddress(body?.email);
-      if (!invitee) return projectJson({ error: 'Enter a valid email address.' }, 400);
-      await sql`
-        INSERT INTO tracker_project_members (project_id, email, role)
-        VALUES (${project.id}, ${invitee}, 'member') ON CONFLICT DO NOTHING`;
-      const link = await createInviteLink(sql, config, invitee);
+      if (!invitee || invitee === config.admin) return projectJson({ error: 'Enter a valid teammate email address.' }, 400);
+      const reset = body?.reset === true;
+      if (reset) {
+        if (email !== config.admin) return projectJson({ error: 'Only the app administrator can reset account passwords.' }, 403);
+        const [member] = await sql`
+          SELECT 1 FROM tracker_project_members m JOIN tracker_users u ON u.email = m.email
+          WHERE m.project_id = ${project.id} AND m.email = ${invitee}`;
+        if (!member) return projectJson({ error: 'Only active teammate accounts can be reset.' }, 400);
+      }
+      const link = await createInviteLink(sql, config, project.id, invitee, reset);
       return projectJson({ link }, 201);
     }
     if (action === 'files') {

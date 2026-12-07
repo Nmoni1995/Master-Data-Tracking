@@ -19,7 +19,7 @@ Add these two server-side variables to the Vercel **Production** environment tog
 | `TRACKER_ADMIN_EMAIL` | The first project owner's email address. |
 | `TRACKER_OWNER_CODE` | A private, randomly generated access code of at least 24 characters. |
 
-The owner signs in using **Project owner access**. The app creates the private Kandetiya Agro project and copies its existing Vercel entries when the owner first opens the project list. Owners can create one-time links for invited teammates and share them directly. Invitations expire after 24 hours and sessions last seven days. When a teammate's session expires, create a fresh link. No email service is required.
+The owner signs in using **Project owner access**. The app creates the private Kandetiya Agro project and copies its existing Vercel entries when the owner first opens the project list. Owners can create one-time links for invited teammates and share them directly. Invitations expire after 24 hours and sessions last seven days. Open **Users** in each project to see account status and create invites. New users open their link, enter the temporary password provided by the owner, and choose a password of at least 12 characters. Existing users accept invites with their current password. The app administrator can issue one-time reset links. Passwords are stored only as salted hashes. No email service is required.
 
 Create a project to manage separate UAT and Live trackers. Open a saved data object and select **Files** to upload a received master, uploaded master, client confirmation, or amended version. Uploads are limited to 4 MB each and 50 MB per project. New uploads add versions without replacing prior files.
 
