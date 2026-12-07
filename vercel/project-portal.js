@@ -55,7 +55,7 @@ if (invite) invite.onsubmit = async event => {
   event.preventDefault();
   const button = invite.querySelector('button');
   button.disabled = true;
-  try { await call('verify', { token:value }); location.replace('/'); }
+  try { await call('verify', { token:value }); location.replace('/?private=1'); }
   catch (error) { notice.textContent = error.message; }
   finally { button.disabled = false; }
 };
@@ -75,4 +75,52 @@ if (signout) signout.onclick = async () => {
   catch (error) { notice.textContent = error.message; }
 };
 loadProjects().catch(error => { notice.textContent = error.message; });
+`;
+
+export function sharedPortalPage() {
+  const body = `
+    <section><h1>Projects</h1><p>Open or create a project to manage UAT and Live master data.</p>
+    <h2>Recent projects</h2><ul id="recent-projects"><li><a href="/?legacy=1">Kandetiya Agro</a></li></ul></section>
+    <section><h2>Create a project</h2><form id="create-shared"><label>Project name<input name="name" maxlength="120" required></label>
+    <label>Organizations <small>Enter one plant, company code or organization per line.</small><textarea name="scopes" rows="3" maxlength="1600"></textarea></label>
+    <p>Anyone with the project link can view and edit the tracker and access its files. Share it only with the intended team.</p><button>Create project</button></form></section>
+    <p id="notice" role="status"></p><script type="module" src="/api/projects?action=shared-client"></script>`;
+  return shell(body);
+}
+
+export const sharedClient = String.raw`
+if (new URLSearchParams(location.hash.slice(1)).has('invite')) location.replace('/?private=1' + location.hash);
+const notice = document.querySelector('#notice');
+const list = document.querySelector('#recent-projects');
+const browserKey = 'trackerRecentProjects';
+function recent() {
+  try {
+    const value = JSON.parse(localStorage.getItem(browserKey) ?? '[]');
+    return Array.isArray(value) ? value : [];
+  } catch { return []; }
+}
+for (const item of recent().slice(0,20)) {
+  if (typeof item?.id !== 'string' || typeof item?.name !== 'string') continue;
+  const row = document.createElement('li');
+  const link = document.createElement('a');
+  link.href = '/?project=' + encodeURIComponent(item.id);
+  link.textContent = item.name;
+  row.append(link);
+  list.append(row);
+}
+const create = document.querySelector('#create-shared');
+create.onsubmit = async event => {
+  event.preventDefault();
+  const button = create.querySelector('button');
+  button.disabled = true;
+  try {
+    const response = await fetch('/api/projects?action=create-shared', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Object.fromEntries(new FormData(create)))
+    });
+    const project = await response.json();
+    if (!response.ok) throw new Error(project.error);
+    location.assign('/?project=' + encodeURIComponent(project.id));
+  } catch (error) { notice.textContent = error.message; }
+  finally { button.disabled = false; }
+};
 `;

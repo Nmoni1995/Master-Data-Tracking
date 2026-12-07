@@ -1,8 +1,8 @@
 import { neon } from '@neondatabase/serverless';
 import { attachmentContext, downloadFile, listFiles, uploadFile } from './project-files.js';
 import { authConfig, emailAddress, acceptInvite, createInviteLink, listUsers, privateHeaders, signOut, viewer } from './project-auth.js';
-import { createProject, initializeLegacy, listProjects, projectFor, validId } from './project-store.js';
-import { portalClient } from './project-portal.js';
+import { createProject, createSharedProject, initializeLegacy, listProjects, projectFor, sharedProjectFor, validId } from './project-store.js';
+import { portalClient, sharedClient } from './project-portal.js';
 import { projectClient } from './project-client.js';
 
 export const projectJson = (data, status = 200, headers = {}) => Response.json(data, { status, headers: { ...privateHeaders, ...headers } });
@@ -13,10 +13,6 @@ const noMember = () => projectJson({ error: 'Project unavailable.' }, 404);
 const noSession = () => projectJson({ error: 'Sign in to continue.' }, 401);
 
 
-export function projectRuntime() {
-  const config = authConfig();
-  return config && process.env.DATABASE_URL ? { config, sql: neon(process.env.DATABASE_URL) } : null;
-}
 async function jsonBody(request) {
   if (!request.headers.get('content-type')?.startsWith('application/json')) return null;
   const text = await request.text();
@@ -33,36 +29,46 @@ export async function projectRoutes(request) {
   const method = request.method;
   if (method === 'GET' && action === 'client') return script(projectClient);
   if (method === 'GET' && action === 'portal-client') return script(portalClient);
+  if (method === 'GET' && action === 'shared-client') return script(sharedClient);
   try {
-    const runtime = projectRuntime();
-    if (!runtime) return unavailable();
-    const { sql, config } = runtime;
+    if (!process.env.DATABASE_URL) return projectJson({ error: 'The tracker database is unavailable.' }, 503);
+    const sql = neon(process.env.DATABASE_URL);
+    const config = authConfig();
     if (method === 'POST' && request.headers.get('origin') !== url.origin) return projectJson({ error: 'Request rejected.' }, 403);
+    if (method === 'POST' && action === 'create-shared') {
+      const body = await jsonBody(request);
+      const project = body && await createSharedProject(sql, body);
+      return project ? projectJson(project, 201) : projectJson({ error: 'Enter a project name and up to 15 organizations.' }, 400);
+    }
     if (method === 'POST' && action === 'verify') {
+      if (!config) return unavailable();
       const result = await acceptInvite(sql, config, await jsonBody(request));
       return result.cookie ? projectJson({ ok: true }, 200, { 'Set-Cookie': result.cookie }) : projectJson({ error: result.error }, 401);
     }
-    const email = await viewer(sql, request);
-    if (!email) return noSession();
-    if (action === 'logout' && method === 'POST') return projectJson({ ok: true }, 200, { 'Set-Cookie': await signOut(sql, request) });
-    if (action === 'list' && method === 'GET') {
-      if (email === config.admin) await initializeLegacy(sql, email);
-      return projectJson(await listProjects(sql, email, email === config.admin));
+    const id = url.searchParams.get('project');
+    const shared = await sharedProjectFor(sql, id);
+    const email = !shared && config ? await viewer(sql, request) : '';
+    const isAdmin = Boolean(email && email === config?.admin);
+    if (!shared && !email) return id ? noMember() : noSession();
+    if (action === 'logout' && method === 'POST' && email) return projectJson({ ok: true }, 200, { 'Set-Cookie': await signOut(sql, request) });
+    if (action === 'list' && method === 'GET' && email) {
+      if (isAdmin) await initializeLegacy(sql, email);
+      return projectJson(await listProjects(sql, email, isAdmin));
     }
-    if (action === 'create' && method === 'POST') {
+    if (action === 'create' && method === 'POST' && email) {
       const body = await jsonBody(request);
       const project = body && await createProject(sql, email, body);
       return project ? projectJson(project, 201) : projectJson({ error: 'Enter a project name and up to 15 organizations.' }, 400);
     }
-    const project = await projectFor(sql, url.searchParams.get('project'), email, email === config.admin);
+    const project = shared ?? await projectFor(sql, id, email, isAdmin);
     if (!project) return noMember();
-    if (action === 'access' && method === 'GET') return projectJson({ role: project.role, canInvite: email === config.admin });
+    if (action === 'access' && method === 'GET') return projectJson({ role: project.role, canInvite: isAdmin && !shared, name: project.name });
     if (action === 'users' && method === 'GET') {
       if (project.role !== 'owner') return projectJson({ error: 'Only project owners can view this list.' }, 403);
       return projectJson({ accounts: await listUsers(sql, project.id) });
     }
     if (action === 'invite' && method === 'POST') {
-      if (email !== config.admin) return projectJson({ error: 'Only the app administrator can issue sign-in invitations.' }, 403);
+      if (!isAdmin || shared) return projectJson({ error: 'Only the app administrator can issue sign-in invitations.' }, 403);
       const body = await jsonBody(request);
       const invitee = emailAddress(body?.email);
       if (!invitee || invitee === config.admin) return projectJson({ error: 'Enter a valid teammate email address.' }, 400);

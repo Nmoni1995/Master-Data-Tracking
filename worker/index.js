@@ -121,7 +121,7 @@ export default {
       }
     }
     if (url.pathname !== '/') return new Response('Page unavailable', { status: 404 });
-    return new Response(renderPage(env.TRACKER_PROJECT), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+    return new Response(renderPage(env.TRACKER_PROJECT, env.TRACKER_LEGACY), { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex' } });
   }
 };
 
@@ -129,7 +129,7 @@ const escapeHTML = value => value.replace(/[&<>"']/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
 })[character]);
 
-function renderPage(project) {
+function renderPage(project, legacy) {
   const projectName = escapeHTML(project?.name ?? 'Kandetiya Agro');
   const orgBadge = project && !project.seeded
     ? project.scopes.map(name => '<span>' + escapeHTML(name) + '</span>').join('')
@@ -151,7 +151,7 @@ legend{font-weight:750;padding-inline:5px}.history-entry{display:grid;grid-templ
 @media(max-width:750px){.wrap{width:calc(100% - 26px)}.hero{padding-top:27px}.metrics{grid-template-columns:repeat(2,1fr);gap:8px}.phasebar{padding-inline:10px}.phase-label{text-align:right}.filters select{flex:1;max-width:none}.filters input{flex-basis:100%}.heading,.filters{padding-inline:12px}.history-entry{grid-template-columns:minmax(0,1fr) auto}.history-entry label:nth-child(2){grid-row:2;grid-column:1/-1}.history-entry button{grid-row:1;grid-column:2}}
 </style></head>
 <body>
-<header><div class="wrap brand"><div class="mark" aria-hidden="true">${project && !project.seeded ? "MD" : "KA"}</div><div><strong>${projectName}</strong><small>SAP S/4HANA Public Cloud</small>${project ? '<a style="color:#e0f5e9" href="/">All projects</a>' : ''}</div></div></header>
+<header><div class="wrap brand"><div class="mark" aria-hidden="true">${project && !project.seeded ? "MD" : "KA"}</div><div><strong>${projectName}</strong><small>SAP S/4HANA Public Cloud</small>${project || legacy ? '<a style="color:#e0f5e9" href="' + (project && project.role !== 'shared' ? '/?private=1' : '/') + '">All projects</a>' : ''}</div></div></header>
 <section class="hero"><div class="wrap"><h1>Master Data Tracker</h1><p>Track data preparation, migration, validation and sign-off for each phase.</p><div class="org">${orgBadge}</div></div></section>
 <main class="wrap">
 <div class="panel phasebar"><div class="tabs" role="group" aria-label="Project phase"><button type="button" data-phase="uat" aria-pressed="true">UAT</button><button type="button" data-phase="live" aria-pressed="false">Live</button></div><div class="phase-label" id="environment"></div></div>
@@ -184,7 +184,8 @@ const form = el('form');
 const editor = el('editor');
 const filters = ['module','scope','status'];
 const valueSets = [options.modules,options.scopes,options.statuses];
-const projectQuery = options.projectId ? '&project=' + encodeURIComponent(options.projectId) : '';
+const projectQuery = options.projectId ? '&project=' + encodeURIComponent(options.projectId) :
+  new URLSearchParams(location.search).get('legacy') === '1' ? '&legacy=1' : '';
 let phase = 'uat', entries = [], filtered = [], editing, editPhase, loaded = false, requestNumber = 0;
 
 for (const [index, field] of filters.entries()) {

@@ -76,6 +76,27 @@ form.onsubmit = async event => {
 };
 async function showInvites() {
   const info = await jsonCall('access');
+  if (info.role === 'shared') {
+    const key = 'trackerRecentProjects';
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) ?? '[]');
+      const recent = Array.isArray(saved) ? saved.filter(item => item?.id !== project) : [];
+      localStorage.setItem(key, JSON.stringify([{ id:project, name:info.name }, ...recent].slice(0,20)));
+    } catch {}
+    const copy = make('button', 'Copy project link');
+    copy.className = 'btn';
+    copy.type = 'button';
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(location.origin + '/?project=' + encodeURIComponent(project));
+        copy.textContent = 'Link copied';
+      } catch {
+        copy.textContent = 'Copy link from the address bar';
+      }
+    };
+    document.querySelector('.heading .actions').prepend(copy);
+    return;
+  }
   if (info.role !== 'owner') return;
   const action = make('button', 'Users');
   action.className = 'btn';

@@ -10,6 +10,10 @@ The tracker keeps separate UAT and Live checklists for SAP S/4HANA master data. 
 2. Connect a Neon PostgreSQL database to the Vercel project and make its connection string available as the server-side `DATABASE_URL` environment variable. The production build initializes the tracker table using `drizzle/0000_tracker.sql`.
 3. Redeploy after connecting the database. Open the production URL and switch between UAT and Live.
 
+## Open projects without sign-in
+
+The production homepage opens the Projects screen. Create a link-shared project and use **Copy project link** on its tracker to share it with teammates. Anyone who has that URL can view and edit the project and use its attachments. New shared projects appear in the browser's recent project list, and the homepage includes the original Kandetiya Agro tracker. Previously private projects and their attachments remain restricted.
+
 ## Enable private projects and one-time invite links
 
 Set `TRACKER_ADMIN_EMAIL` for **Production** and redeploy. A person with access to the production Neon database runs [the owner-invite SQL](scripts/create-owner-invite.sql) with that same email. Keep the resulting one-time URL private. Existing Vercel data is copied into the private Kandetiya Agro project.
@@ -18,7 +22,7 @@ Everyone uses a one-time invite to sign in. An invite expires after 24 hours, an
 
 Create a project to manage separate UAT and Live trackers. Open a saved data object and select **Files** to upload a received master, uploaded master, client confirmation, or amended version. Uploads are limited to 4 MB each and 50 MB per project. New uploads add versions without replacing prior files.
 
-Until owner access is configured, the existing Vercel tracker remains accessible and private projects and uploads are unavailable. The separate ChatGPT Sites deployment uses Cloudflare D1 and is outside the Vercel data migration.
+Private projects require an administrator invite. Link-shared projects and their uploads are available without signing in. The separate ChatGPT Sites deployment uses Cloudflare D1 and is outside the Vercel data migration.
 
 ## Build for ChatGPT Sites
 

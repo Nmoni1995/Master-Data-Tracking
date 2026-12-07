@@ -16,15 +16,34 @@ export const listProjects = (sql, email, isAdmin = false) => sql`
   SELECT p.id, p.name FROM tracker_projects p LEFT JOIN tracker_project_members m ON m.project_id = p.id AND m.email = ${email}
   WHERE ${isAdmin} OR m.email IS NOT NULL ORDER BY p.name, p.created_at`;
 
-export async function createProject(sql, email, values) {
+function projectFields(values) {
   const name = typeof values.name === 'string' ? values.name.trim() : '';
   const scopes = typeof values.scopes === 'string' ? [...new Set(values.scopes.split(/\r?\n/).map(s => s.trim()).filter(Boolean))] : [];
   if (!name || name.length > 120 || scopes.length > 15 || scopes.some(s => s.length > 100)) return null;
-  const id = randomUUID();
+  return { name, scopes: scopes.length ? scopes : ['Cross-plant'] };
+}
+export async function sharedProjectFor(sql, id) {
+  if (!validId(id)) return null;
+  const [project] = await sql`
+    SELECT id, name, scopes, 'shared' AS role FROM tracker_projects WHERE id = ${id} AND link_shared`;
+  return project ?? null;
+}
+export async function createSharedProject(sql, values) {
+  const fields = projectFields(values);
+  if (!fields) return null;
+  const [project] = await sql`
+    INSERT INTO tracker_projects (id, name, scopes, link_shared)
+    VALUES (${randomUUID()}, ${fields.name}, ${fields.scopes}, TRUE)
+    RETURNING id, name`;
+  return project;
+}
+export async function createProject(sql, email, values) {
+  const fields = projectFields(values);
+  if (!fields) return null;
   const [project] = await sql`
     WITH created AS (
       INSERT INTO tracker_projects (id, name, scopes)
-      VALUES (${id}, ${name}, ${scopes.length ? scopes : ['Cross-plant']})
+      VALUES (${randomUUID()}, ${fields.name}, ${fields.scopes})
       RETURNING id
     )
     INSERT INTO tracker_project_members (project_id, email, role)

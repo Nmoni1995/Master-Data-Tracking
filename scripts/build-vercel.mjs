@@ -9,7 +9,8 @@ if (process.env.VERCEL_ENV === 'production' && process.env.DATABASE_URL) {
     const migration = await readFile(new URL('../vercel/migrations/0001_projects.sql', import.meta.url), 'utf8');
     const users = await readFile(new URL('../vercel/migrations/0002_users.sql', import.meta.url), 'utf8');
     const ownerInvites = await readFile(new URL('../vercel/migrations/0003_owner_invites.sql', import.meta.url), 'utf8');
-    const statements = [schema, ...migration.split(';'), ...users.split(';'), ...ownerInvites.split(';')].map(statement => statement.trim()).filter(Boolean);
+    const linkShared = await readFile(new URL('../vercel/migrations/0004_link_shared_projects.sql', import.meta.url), 'utf8');
+    const statements = [schema, ...migration.split(';'), ...users.split(';'), ...ownerInvites.split(';'), ...linkShared.split(';')].map(statement => statement.trim()).filter(Boolean);
     await sql.transaction(statements.map(statement => sql.query(statement, [])));
     console.log('Tracker database schema is ready.');
   } catch (error) {
