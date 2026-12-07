@@ -1,6 +1,6 @@
 import { neon } from '@neondatabase/serverless';
 import { attachmentContext, downloadFile, listFiles, uploadFile } from './project-files.js';
-import { authConfig, emailAddress, acceptInvite, createInviteLink, listUsers, privateHeaders, signInPassword, signOut, viewer } from './project-auth.js';
+import { authConfig, emailAddress, acceptInvite, createInviteLink, listUsers, privateHeaders, signOut, viewer } from './project-auth.js';
 import { createProject, initializeLegacy, listProjects, projectFor, validId } from './project-store.js';
 import { portalClient } from './project-portal.js';
 import { projectClient } from './project-client.js';
@@ -38,50 +38,35 @@ export async function projectRoutes(request) {
     if (!runtime) return unavailable();
     const { sql, config } = runtime;
     if (method === 'POST' && request.headers.get('origin') !== url.origin) return projectJson({ error: 'Request rejected.' }, 403);
-    if (method === 'POST' && ['verify', 'login'].includes(action)) {
-      const body = await jsonBody(request);
-      if (action === 'verify') {
-        const result = await acceptInvite(sql, config, body);
-        return result.cookie ? projectJson({ ok: true }, 200, { 'Set-Cookie': result.cookie }) : projectJson({ error: result.error }, 401);
-      }
-      const email = emailAddress(body?.email);
-      const cookie = email && await signInPassword(sql, email, body?.password);
-      return cookie ? projectJson({ ok: true }, 200, { 'Set-Cookie': cookie }) :
-        projectJson({ error: 'Email or password incorrect, or too many attempts.' }, 401);
+    if (method === 'POST' && action === 'verify') {
+      const result = await acceptInvite(sql, config, await jsonBody(request));
+      return result.cookie ? projectJson({ ok: true }, 200, { 'Set-Cookie': result.cookie }) : projectJson({ error: result.error }, 401);
     }
     const email = await viewer(sql, request);
     if (!email) return noSession();
     if (action === 'logout' && method === 'POST') return projectJson({ ok: true }, 200, { 'Set-Cookie': await signOut(sql, request) });
     if (action === 'list' && method === 'GET') {
       if (email === config.admin) await initializeLegacy(sql, email);
-      return projectJson(await listProjects(sql, email));
+      return projectJson(await listProjects(sql, email, email === config.admin));
     }
     if (action === 'create' && method === 'POST') {
       const body = await jsonBody(request);
       const project = body && await createProject(sql, email, body);
       return project ? projectJson(project, 201) : projectJson({ error: 'Enter a project name and up to 15 organizations.' }, 400);
     }
-    const project = await projectFor(sql, url.searchParams.get('project'), email);
+    const project = await projectFor(sql, url.searchParams.get('project'), email, email === config.admin);
     if (!project) return noMember();
-    if (action === 'access' && method === 'GET') return projectJson({ role: project.role });
+    if (action === 'access' && method === 'GET') return projectJson({ role: project.role, canInvite: email === config.admin });
     if (action === 'users' && method === 'GET') {
       if (project.role !== 'owner') return projectJson({ error: 'Only project owners can view this list.' }, 403);
-      return projectJson({ accounts: await listUsers(sql, project.id), canReset: email === config.admin });
+      return projectJson({ accounts: await listUsers(sql, project.id) });
     }
     if (action === 'invite' && method === 'POST') {
-      if (project.role !== 'owner') return projectJson({ error: 'Only project owners can invite teammates.' }, 403);
+      if (email !== config.admin) return projectJson({ error: 'Only the app administrator can issue sign-in invitations.' }, 403);
       const body = await jsonBody(request);
       const invitee = emailAddress(body?.email);
       if (!invitee || invitee === config.admin) return projectJson({ error: 'Enter a valid teammate email address.' }, 400);
-      const reset = body?.reset === true;
-      if (reset) {
-        if (email !== config.admin) return projectJson({ error: 'Only the app administrator can reset account passwords.' }, 403);
-        const [member] = await sql`
-          SELECT 1 FROM tracker_project_members m JOIN tracker_users u ON u.email = m.email
-          WHERE m.project_id = ${project.id} AND m.email = ${invitee}`;
-        if (!member) return projectJson({ error: 'Only active teammate accounts can be reset.' }, 400);
-      }
-      const link = await createInviteLink(sql, config, project.id, invitee, reset);
+      const link = await createInviteLink(sql, config, project.id, invitee);
       return projectJson({ link }, 201);
     }
     if (action === 'files') {

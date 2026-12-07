@@ -12,9 +12,9 @@ The tracker keeps separate UAT and Live checklists for SAP S/4HANA master data. 
 
 ## Enable private projects and one-time invite links
 
-Set `TRACKER_ADMIN_EMAIL` for **Production** and redeploy. An administrator with access to the production Neon database then runs [the owner-invite SQL](scripts/create-owner-invite.sql) with that same email. Keep the resulting one-time URL private. The link expires after 24 hours. The owner opens it, enters the temporary password provided for setup, and chooses a password of at least 12 characters. Existing Vercel data is copied into the private Kandetiya Agro project, and all users sign in with their email and chosen password after activation.
+Set `TRACKER_ADMIN_EMAIL` for **Production** and redeploy. A person with access to the production Neon database runs [the owner-invite SQL](scripts/create-owner-invite.sql) with that same email. Keep the resulting one-time URL private. Existing Vercel data is copied into the private Kandetiya Agro project.
 
-Open **Users** in a project to see account status and create invitations. The app administrator can issue one-time password reset links. Passwords are stored as salted hashes. There is no external email service or separate owner password of a different kind.
+Everyone uses a one-time invite to sign in. An invite expires after 24 hours, and the session lasts seven days. The app administrator manages invitations and can access all projects. Other users see projects they create or join. The **Users** panel lists members and pending invitations.
 
 Create a project to manage separate UAT and Live trackers. Open a saved data object and select **Files** to upload a received master, uploaded master, client confirmation, or amended version. Uploads are limited to 4 MB each and 50 MB per project. New uploads add versions without replacing prior files.
 

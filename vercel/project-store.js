@@ -3,18 +3,18 @@ import { randomUUID } from 'node:crypto';
 export const legacyProjectId = '00000000-0000-4000-8000-000000000001';
 export const validId = id => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id ?? '');
 
-export async function projectFor(sql, id, email) {
+export async function projectFor(sql, id, email, isAdmin = false) {
   if (!validId(id)) return null;
   const [project] = await sql`
-    SELECT p.id, p.name, p.scopes, m.role
-    FROM tracker_projects p JOIN tracker_project_members m ON m.project_id = p.id
-    WHERE p.id = ${id} AND m.email = ${email}`;
+    SELECT p.id, p.name, p.scopes, CASE WHEN ${isAdmin} THEN 'owner' ELSE m.role END AS role
+    FROM tracker_projects p LEFT JOIN tracker_project_members m ON m.project_id = p.id AND m.email = ${email}
+    WHERE p.id = ${id} AND (${isAdmin} OR m.email IS NOT NULL)`;
   if (!project) return null;
   return project.id === legacyProjectId ? { ...project, scopes: undefined, seeded: true } : project;
 }
-export const listProjects = (sql, email) => sql`
-  SELECT p.id, p.name FROM tracker_projects p JOIN tracker_project_members m ON m.project_id = p.id
-  WHERE m.email = ${email} ORDER BY p.name, p.created_at`;
+export const listProjects = (sql, email, isAdmin = false) => sql`
+  SELECT p.id, p.name FROM tracker_projects p LEFT JOIN tracker_project_members m ON m.project_id = p.id AND m.email = ${email}
+  WHERE ${isAdmin} OR m.email IS NOT NULL ORDER BY p.name, p.created_at`;
 
 export async function createProject(sql, email, values) {
   const name = typeof values.name === 'string' ? values.name.trim() : '';

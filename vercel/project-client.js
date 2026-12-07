@@ -82,10 +82,14 @@ async function showInvites() {
   action.type = 'button';
   document.querySelector('.heading .actions').prepend(action);
   const panel = make('dialog');
-  panel.innerHTML = '<form><h2>Users</h2><p>Invited teammates can view and edit this project.</p><ul id="project-user-list" aria-label="Project users"></ul><label>Email address<input name="email" type="email" required maxlength="254"></label><label id="invite-result" hidden>One-time invite link<input name="link" readonly></label><p role="status"></p><div class="actions"><button type="button" class="btn">Close</button><button class="btn primary">Create invite link</button></div></form>';
+  panel.innerHTML = '<form><h2>Users</h2><p>Invited teammates can view and edit this project.</p><ul id="project-user-list" aria-label="Project users"></ul><fieldset id="invite-controls"><legend>Create a private invite</legend><label>Email address<input name="email" type="email" required maxlength="254"></label><label id="invite-result" hidden>One-time invite link<input name="link" readonly></label></fieldset><p role="status"></p><div class="actions"><button type="button" class="btn">Close</button><button class="btn primary">Create invite link</button></div></form>';
   document.body.append(panel);
   const invite = panel.querySelector('form');
   const message = invite.querySelector('[role=status]');
+  const inviteControls = invite.querySelector('#invite-controls');
+  inviteControls.hidden = !info.canInvite;
+  inviteControls.disabled = !info.canInvite;
+  invite.querySelector('.primary').hidden = !info.canInvite;
   const resultField = invite.querySelector('#invite-result');
   const linkField = invite.elements.link;
   linkField.onclick = () => linkField.select();
@@ -98,26 +102,9 @@ async function showInvites() {
     message.textContent = 'Share this link privately. It expires in 24 hours and can be used once.';
   }
   async function loadUsers() {
-    const { accounts, canReset } = await jsonCall('users');
+    const { accounts } = await jsonCall('users');
     users.replaceChildren();
-    for (const account of accounts) {
-      const row = make('li', account.email + ' · ' + account.role + ' · ' + account.status + ' ');
-      if (canReset && account.role === 'member' && account.status === 'Active') {
-        const reset = make('button','Create reset link');
-        reset.type = 'button';
-        reset.className = 'btn';
-        reset.onclick = async () => {
-          reset.disabled = true;
-          try {
-            const result = await jsonCall('invite', '', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ email:account.email,reset:true }) });
-            revealLink(result);
-          } catch (error) { message.textContent = error.message; }
-          finally { reset.disabled = false; }
-        };
-        row.append(reset);
-      }
-      users.append(row);
-    }
+    for (const account of accounts) users.append(make('li', account.email + ' · ' + account.role + ' · ' + account.status));
   }
   action.onclick = () => {
     invite.reset();

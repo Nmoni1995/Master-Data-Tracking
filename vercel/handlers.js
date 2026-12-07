@@ -67,7 +67,7 @@ export const pageHandler = {
       const email = await viewer(runtime.sql, request);
       const id = new URL(request.url).searchParams.get('project');
       if (!id || !email) return projectHtml(portalPage(Boolean(email)));
-      const project = await projectFor(runtime.sql, id, email);
+      const project = await projectFor(runtime.sql, id, email, email === runtime.config.admin);
       if (!project) return projectHtml('<h1>Project unavailable</h1><a href="/">All projects</a>', 404);
       return worker.fetch(atPath(request, '/'), { TRACKER_PROJECT: project });
     } catch {
@@ -85,7 +85,7 @@ export const trackerHandler = {
         const email = await viewer(runtime.sql, request);
         if (!email) return projectJson({ error: 'Sign in to continue.' }, 401);
         const id = new URL(request.url).searchParams.get('project');
-        const project = await projectFor(runtime.sql, id, email);
+        const project = await projectFor(runtime.sql, id, email, email === runtime.config.admin);
         if (!project) return projectJson({ error: 'Project unavailable.' }, 404);
         return worker.fetch(atPath(request, '/api/tracker'), { DB: trackerDatabase(runtime.sql, project.id), TRACKER_PROJECT: project });
       }
